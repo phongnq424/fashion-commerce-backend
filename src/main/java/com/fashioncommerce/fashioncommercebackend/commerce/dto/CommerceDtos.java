@@ -122,6 +122,53 @@ public final class CommerceDtos {
             long grandTotalMinor, String currency, int shopCount, int itemCount,
             String paymentStatus, Instant placedAt) { }
 
+    public record ShopOrderSummaryResponse(
+            UUID id, UUID orderId, String orderNumber, String shopOrderNumber,
+            String status, PaymentMethod paymentMethod, String currency,
+            long totalMinor, int itemCount, Instant placedAt, Instant updatedAt) { }
+
+    public record ShipmentEventResponse(
+            UUID id, String status, String location, String description,
+            Instant occurredAt, Instant createdAt) { }
+
+    public record ShipmentResponse(
+            UUID id, String carrierCode, String serviceCode, String trackingNumber,
+            Map<String, Object> origin, RecipientSnapshot destination,
+            long shippingFeeMinor, String status, Instant shippedAt,
+            Instant estimatedDeliveryAt, Instant deliveredAt,
+            Instant createdAt, Instant updatedAt, List<ShipmentEventResponse> events) { }
+
+    public record ShopOrderDetailResponse(
+            UUID id, UUID orderId, String orderNumber, UUID shopId,
+            String shopOrderNumber, String status, UUID buyerId,
+            PaymentMethod paymentMethod, String currency, RecipientSnapshot recipient,
+            long itemsSubtotalMinor, long shippingFeeMinor, long discountTotalMinor,
+            long totalMinor, String buyerNote, String sellerNote,
+            Instant placedAt, Instant confirmedAt, Instant cancelledAt,
+            Instant completedAt, List<OrderItemResponse> items, ShipmentResponse shipment) { }
+
+    public record ConfirmShopOrderRequest(@Size(max = 500) String sellerNote) { }
+
+    public record CancelShopOrderRequest(
+            @NotBlank @Size(max = 500) String reason) { }
+
+    public record DispatchShopOrderRequest(
+            @NotBlank @Size(max = 60) @Pattern(regexp = "[A-Za-z0-9._-]+") String carrierCode,
+            @Size(max = 60) @Pattern(regexp = "[A-Za-z0-9._-]+") String serviceCode,
+            @Size(max = 120) String trackingNumber,
+            Instant estimatedDeliveryAt) { }
+
+    public enum ShipmentStatus {
+        PICKED_UP, IN_TRANSIT, OUT_FOR_DELIVERY, DELIVERED,
+        DELIVERY_FAILED, RETURNING, RETURNED
+    }
+
+    public record UpdateShipmentStatusRequest(
+            @NotNull ShipmentStatus status,
+            @Size(max = 200) String location,
+            @Size(max = 500) String description,
+            Instant occurredAt) { }
+
     public record CreateAddressRequest(
             @NotBlank @Size(max = 120) String recipientName,
             @NotBlank @Size(max = 24) String recipientPhone,

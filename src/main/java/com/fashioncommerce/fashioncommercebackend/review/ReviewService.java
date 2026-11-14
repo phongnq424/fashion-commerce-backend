@@ -1,0 +1,80 @@
+package com.fashioncommerce.fashioncommercebackend.review;
+
+import com.fashioncommerce.fashioncommercebackend.common.exception.ApiException;
+import com.fashioncommerce.fashioncommercebackend.common.notification.NotificationRepository;
+import com.fashioncommerce.fashioncommercebackend.review.ReviewDtos.*;
+import com.fashioncommerce.fashioncommercebackend.review.ReviewRepository.*;
+import org.springframework.http.HttpStatus;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+@Service
+public class ReviewService {
+    private final ReviewRepository reviews;
+    private final NotificationRepository notifications;
+
+    public ReviewService(ReviewRepository reviews, NotificationRepository notifications) {
+        this.reviews = reviews;
+        this.notifications = notifications;
+    }
+
+    @Transactional(readOnly = true)
+    public ProductReviewsResponse productReviews(UUID productId, int limit, int offset) {
+        validatePage(limit, offset);
+        List<ReviewResponse> rows = reviews.publicReviews(productId, limit + 1, offset);
+        boolean hasMore = rows.size() > limit;
+        return new ProductReviewsResponse(reviews.summary(productId),
+                hasMore ? rows.subList(0, limit) : rows, limit, offset, hasMore);
+    }
+
+    @Transactional
+    @PreAuthorize("@platformAuthorization.hasOwnPermission(authentication, 'review.create_own', #buyerId)")
+    public ReviewResponse create(UUID buyerId, UUID orderItemId, ReviewRequest request) {
+        EligibleItem item = reviews.eligibleItem(buyerId, orderItemId).orElseThrow(() ->
+                new ApiException(HttpStatus.UNPROCESSABLE_CONTENT, "REVIEW_NOT_ELIGIBLE",
+                        "Only a delivered order item that has not been reviewed can be reviewed"));
+        UUID reviewId = reviews.create(item, request);
+        return reviews.review(reviewId).orElseThrow();
+    }
+
+    @Transactional
+    @PreAuthorize("@platformAuthorization.hasOwnPermission(authentication, 'review.manage_own', #buyerId)")
+    public ReviewResponse update(UUID buyerId, UUID reviewId, ReviewRequest request) {
+        ReviewState review = reviews.ownForUpdate(buyerId, reviewId).orElseThrow(ReviewService::notFound);
+        if (!"PUBLISHED".equals(review.status())) {
+            throw new ApiException(HttpStatus.CONFLICT, "REVIEW_NOT_EDITABLE", "Review is not editable");
+        }
+        reviews.update(reviewId, request);
+        return reviews.review(reviewId).orElseThrow(ReviewService::notFound);
+    }
+
+    @Transactional
+    @PreAuthorize("@shopAuthorization.hasPermission(authentication, #shopId, 'shop.reviews.reply')")
+    public ReviewResponse reply(UUID shopId, UUID reviewId, SellerReplyRequest request) {
+        ReviewState review = reviews.shopForUpdate(shopId, reviewId).orElseThrow(ReviewService::notFound);
+        if (!"PUBLISHED".equals(review.status())) {
+            throw new ApiException(HttpStatus.CONFLICT, "REVIEW_NOT_REPLYABLE", "Review is not replyable");
+        }
+        reviews.reply(reviewId, request.reply());
+        notifications.create(review.buyerId(), "REVIEW_SELLER_REPLIED", "Shop đã phản hồi đánh giá",
+                "Shop đã phản hồi đánh giá sản phẩm của bạn.", Map.of(
+                        "reviewId", reviewId.toString(), "shopId", shopId.toString()));
+        return reviews.review(reviewId).orElseThrow(ReviewService::notFound);
+    }
+
+    private static void validatePage(int limit, int offset) {
+        if (limit < 1 || limit > 100 || offset < 0) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "PAGINATION_INVALID",
+                    "Limit must be 1-100 and offset must be non-negative");
+        }
+    }
+
+    private static ApiException notFound() {
+        return new ApiException(HttpStatus.NOT_FOUND, "REVIEW_NOT_FOUND", "Review not found");
+    }
+}

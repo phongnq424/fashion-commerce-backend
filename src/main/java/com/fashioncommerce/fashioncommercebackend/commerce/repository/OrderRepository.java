@@ -152,6 +152,20 @@ public class OrderRepository {
                 values (?,?,?,?,?,?,?,?,?,?,?)
                 """, id, orderId, merchantReference, method.name(), provider, providerPaymentId,
                 amountMinor, currency, status, checkoutUrl, timestamp(expiresAt));
+        if (method == PaymentMethod.COD) {
+            jdbc.update("""
+                    insert into cod_collections
+                        (id,payment_intent_id,order_id,shop_order_id,shop_id,expected_amount_minor,status)
+                    select gen_random_uuid(),?,so.order_id,so.id,so.shop_id,so.total_minor,'AWAITING_COLLECTION'
+                    from shop_orders so where so.order_id=?
+                    """, id, orderId);
+            jdbc.update("""
+                    insert into cod_collection_events
+                        (id,cod_collection_id,from_status,to_status,reason,occurred_at)
+                    select gen_random_uuid(),id,null,'AWAITING_COLLECTION','COD order placed',now()
+                    from cod_collections where payment_intent_id=?
+                    """, id);
+        }
     }
 
     public Optional<OrderResponse> order(UUID buyerId, UUID orderId) {
@@ -211,6 +225,20 @@ public class OrderRepository {
                 rs.getInt("quantity_on_hand"), rs.getInt("quantity_reserved")), orderId);
     }
 
+    public List<ReservationRow> reservationsForShopOrderUpdate(UUID shopOrderId) {
+        return jdbc.query("""
+                select r.id,r.order_item_id,r.variant_id,r.shop_id,r.quantity,r.status,
+                       b.quantity_on_hand,b.quantity_reserved
+                from inventory_reservations r
+                join order_items oi on oi.id=r.order_item_id
+                join inventory_balances b on b.variant_id=r.variant_id and b.shop_id=r.shop_id
+                where oi.shop_order_id=? order by r.variant_id for update of r,b
+                """, (rs, row) -> new ReservationRow(rs.getObject("id", UUID.class),
+                rs.getObject("order_item_id", UUID.class), rs.getObject("variant_id", UUID.class),
+                rs.getObject("shop_id", UUID.class), rs.getInt("quantity"), rs.getString("status"),
+                rs.getInt("quantity_on_hand"), rs.getInt("quantity_reserved")), shopOrderId);
+    }
+
     public boolean allShopOrdersCancellable(UUID orderId) {
         return Boolean.TRUE.equals(jdbc.queryForObject("""
                 select not exists (
@@ -251,6 +279,16 @@ public class OrderRepository {
     }
 
     public void cancelOrder(UUID orderId, UUID buyerId, String fromStatus, String reason) {
+        jdbc.update("""
+                insert into cod_collection_events
+                    (id,cod_collection_id,from_status,to_status,actor_user_id,reason,occurred_at)
+                select gen_random_uuid(),id,status,'CANCELLED',?,?,now() from cod_collections
+                where order_id=? and status in ('AWAITING_COLLECTION','COLLECTION_FAILED')
+                """, buyerId, nullable(reason), orderId);
+        jdbc.update("""
+                update cod_collections set status='CANCELLED',failure_reason=null,version=version+1
+                where order_id=? and status in ('AWAITING_COLLECTION','COLLECTION_FAILED')
+                """, orderId);
         jdbc.update("""
                 insert into order_status_history
                     (shop_order_id,from_status,to_status,actor_user_id,note)

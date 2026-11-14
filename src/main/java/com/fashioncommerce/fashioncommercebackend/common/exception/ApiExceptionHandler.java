@@ -93,6 +93,12 @@ public class ApiExceptionHandler {
             return error(HttpStatus.CONFLICT, "ADDRESS_DEFAULT_CONFLICT", "Default address changed; reload and retry", request);
         if ("ix_checkout_snapshots_ready_buyer".equals(constraint))
             return error(HttpStatus.CONFLICT, "CHECKOUT_SNAPSHOT_CONFLICT", "Checkout changed; retry preview", request);
+        if ("uq_return_shipments_tracking".equals(constraint))
+            return error(HttpStatus.CONFLICT, "RETURN_TRACKING_EXISTS", "Return tracking number already exists", request);
+        if ("uq_refunds_return_request".equals(constraint))
+            return error(HttpStatus.CONFLICT, "RETURN_ALREADY_REFUNDED", "Return request already has a refund", request);
+        if ("ix_refunds_3".equals(constraint))
+            return error(HttpStatus.CONFLICT, "REFUND_REFERENCE_EXISTS", "Refund reference already exists", request);
         return internal(ex, request);
     }
 
@@ -119,7 +125,8 @@ public class ApiExceptionHandler {
                     "ix_seller_onboardings_active_user", "uq_product_variants_shop_id_seller_sku",
                     "uq_product_variants_product_id_option_signature", "uq_products_shop_id_slug", "ix_products_5",
                     "ix_product_moderation_cases_open_reporter", "ix_user_addresses_2",
-                    "ix_checkout_snapshots_ready_buyer"}) {
+                    "ix_checkout_snapshots_ready_buyer", "uq_return_shipments_tracking",
+                    "uq_refunds_return_request", "ix_refunds_3"}) {
                 if (message.contains(known)) return known;
             }
         }

@@ -9,6 +9,7 @@ Repo hiện đã hoàn thành nền tảng cơ sở dữ liệu, xác thực/ph�
 Đã triển khai:
 
 - Đăng ký, đăng nhập và đăng xuất.
+- OTP xác minh email khi đăng ký và OTP quên mật khẩu.
 - Cấp mới và xoay vòng refresh token.
 - Lấy thông tin người dùng hiện tại.
 - Phân quyền theo phạm vi platform và shop.
@@ -23,8 +24,13 @@ Repo hiện đã hoàn thành nền tảng cơ sở dữ liệu, xác thực/ph�
 - Ghi audit log cho các thao tác seller/shop nhạy cảm.
 - Unit test, security test và bộ integration test PostgreSQL tùy chọn.
 - Sổ địa chỉ buyer, giỏ hàng có optimistic locking và checkout preview/snapshot theo từng shop.
-
-Order, payment và shipping hiện mới có schema cơ sở dữ liệu, chưa có API nghiệp vụ.
+- Đặt hàng idempotent, COD, xem/hủy đơn và hoàn tồn kho an toàn.
+- Seller xác nhận, đóng gói, hủy, bàn giao đơn và cập nhật tracking thủ công theo state machine.
+- Đồng bộ trạng thái đơn tổng/đơn shop và gửi thông báo cho buyer.
+- Buyer đánh giá từ dòng hàng đã giao; shop phản hồi và buyer nhận thông báo.
+- Wishlist cá nhân: xem, thêm và xóa sản phẩm yêu thích theo cách idempotent.
+- COD theo từng đơn shop: xác nhận thu tiền, ghi nhận thất bại, retry và đối soát có audit trail.
+- Return/refund: buyer chọn dòng hàng và số lượng trả, shop duyệt, nhận hàng hoàn kho và ghi nhận hoàn COD thủ công.
 
 ## Công nghệ
 
@@ -42,11 +48,12 @@ Order, payment và shipping hiện mới có schema cơ sở dữ liệu, chưa 
 src/main/java/com/fashioncommerce/fashioncommercebackend
 ├── auth             # Đăng ký, đăng nhập, refresh token và đăng xuất
 ├── authorization    # Phân quyền platform và shop
-├── commerce         # Địa chỉ buyer, cart và checkout snapshot
+├── commerce         # Địa chỉ, cart, checkout, order, payment và fulfillment
 ├── common           # Xử lý lỗi và kiểm tra schema
 ├── product          # Catalog, SKU, tồn kho và hậu kiểm sản phẩm
 ├── security         # JWT, Spring Security và CORS
-└── user             # User, credential, session và thông tin cá nhân
+├── user             # User, credential, session và thông tin cá nhân
+└── wishlist         # Danh sách sản phẩm yêu thích của buyer
 
 src/main/resources
 ├── application.yaml
@@ -55,7 +62,7 @@ src/main/resources
 
 ## Cơ sở dữ liệu
 
-Repo có 18 migration, tạo tổng cộng 61 bảng:
+Repo có 22 migration, tạo tổng cộng 66 bảng:
 
 | Migration | Phạm vi |
 |---|---|
@@ -77,6 +84,10 @@ Repo có 18 migration, tạo tổng cộng 61 bảng:
 | `V15` | Checkout snapshot bất biến, có thời hạn để chuẩn bị tạo order |
 | `V16` | Đăng ký ưu tiên số điện thoại, email tùy chọn và ràng buộc xác minh số điện thoại |
 | `V17` | Đặt hàng idempotent, payment strategy, liên kết checkout-order và hoàn kho khi hủy |
+| `V18` | Xử lý đơn phía shop, tracking thủ công và trạng thái hoàn kho COD |
+| `V19` | Permission và index phục vụ Wishlist API |
+| `V20` | Thu hộ và đối soát COD theo từng đơn shop, kèm lịch sử chuyển trạng thái |
+| `V21` | Vòng đời return, vận đơn trả, audit event, hoàn kho và hoàn COD thủ công |
 
 Flyway bị tắt mặc định để tránh vô tình thay đổi sai database. Chỉ bật migration trên database development hoặc test đã được xác nhận.
 
@@ -152,6 +163,14 @@ Không bật migration trên database production nếu chưa kiểm tra kỹ c�
 | `DELETE` | `/api/v1/cart/items/{itemId}` | Xóa dòng khỏi giỏ |
 | `PUT` | `/api/v1/cart/selection` | Chọn hoặc bỏ chọn nhiều dòng |
 | `POST` | `/api/v1/checkout/preview` | Xác thực giá/tồn kho, nhóm theo shop và tạo snapshot 15 phút |
+| `GET` | `/api/v1/checkout/{snapshotId}/payment-methods` | Các phương thức thanh toán khả dụng |
+| `POST` | `/api/v1/orders` | Đặt hàng bằng snapshot và `Idempotency-Key` |
+| `GET` | `/api/v1/orders` | Danh sách đơn của buyer |
+| `GET` | `/api/v1/orders/{orderId}` | Chi tiết đơn và payment intent |
+| `POST` | `/api/v1/orders/{orderId}/cancel` | Hủy đơn trước khi shop xử lý và hoàn tồn |
+| `GET` | `/api/v1/wishlist` | Danh sách sản phẩm yêu thích có phân trang |
+| `PUT` | `/api/v1/wishlist/items/{productId}` | Thêm sản phẩm vào wishlist theo cách idempotent |
+| `DELETE` | `/api/v1/wishlist/items/{productId}` | Xóa sản phẩm khỏi wishlist theo cách idempotent |
 
 Mọi mutation của cart phải gửi `expectedVersion`. Nếu có request khác đã thay đổi giỏ, API trả
 `409 CART_VERSION_CONFLICT`. Cart không giữ hàng. Checkout kiểm tra lại trạng thái product/SKU/shop,
@@ -260,6 +279,69 @@ Quy tắc chính:
 - Người nhận ownership phải là thành viên active, có hồ sơ seller đã duyệt và chưa sở hữu shop khác.
 - Các quyết định seller/shop, thay đổi nhân sự và chuyển ownership đều được ghi audit log và tạo thông báo phù hợp.
 
+### Xử lý đơn hàng phía shop
+
+| Method | Endpoint | Mô tả |
+|---|---|---|
+| `GET` | `/api/v1/shops/{shopId}/orders` | Danh sách đơn shop, hỗ trợ lọc `status` và phân trang |
+| `GET` | `/api/v1/shops/{shopId}/orders/{shopOrderId}` | Chi tiết đơn, địa chỉ giao, dòng hàng và vận đơn |
+| `POST` | `/api/v1/shops/{shopId}/orders/{shopOrderId}/confirm` | Xác nhận nhận đơn và bắt đầu xử lý |
+| `POST` | `/api/v1/shops/{shopId}/orders/{shopOrderId}/ready-to-ship` | Đánh dấu đã đóng gói |
+| `POST` | `/api/v1/shops/{shopId}/orders/{shopOrderId}/cancel` | Seller hủy trước khi bàn giao và hoàn tồn kho |
+| `POST` | `/api/v1/shops/{shopId}/orders/{shopOrderId}/dispatch` | Bàn giao cho hãng đã cấu hình và tạo vận đơn nội bộ |
+| `POST` | `/api/v1/shops/{shopId}/orders/{shopOrderId}/shipment-status` | Cập nhật tracking thủ công theo state machine |
+
+Các thao tác đọc dùng quyền `shop.orders.read`; xử lý đơn dùng `shop.orders.process`; bàn giao và tracking dùng
+`shop.shipping.update`. Khi một đơn shop đổi trạng thái, backend đồng bộ trạng thái/tổng tiền của đơn tổng,
+ghi lịch sử và gửi thông báo cho buyer trong cùng transaction.
+
+### Thu hộ và đối soát COD
+
+| Method | Endpoint | Mô tả |
+|---|---|---|
+| `GET` | `/api/v1/shops/{shopId}/cod-payments` | Danh sách khoản COD, hỗ trợ lọc trạng thái |
+| `GET` | `/api/v1/shops/{shopId}/cod-payments/{collectionId}` | Chi tiết khoản COD và toàn bộ audit event |
+| `POST` | `/api/v1/shops/{shopId}/cod-payments/{collectionId}/collect` | Xác nhận đã thu đúng số tiền sau khi giao |
+| `POST` | `/api/v1/shops/{shopId}/cod-payments/{collectionId}/fail` | Ghi nhận lần thu COD thất bại |
+| `POST` | `/api/v1/shops/{shopId}/cod-payments/{collectionId}/reconcile` | Đối soát khoản đã thu |
+
+COD được quản lý theo `shop_order`, phù hợp checkout có nhiều shop. Payment intent của đơn tổng chỉ chuyển `PAID`
+khi mọi khoản COD chưa hủy đều ở `COLLECTED` hoặc `RECONCILED`. Các mutation dùng row lock, optimistic version,
+reference idempotent và permission `shop.cod.manage`.
+
+### Trả hàng và hoàn tiền COD
+
+| Method | Endpoint | Mô tả |
+|---|---|---|
+| `POST` | `/api/v1/returns` | Buyer tạo yêu cầu và chọn dòng hàng/số lượng cần trả |
+| `GET` | `/api/v1/returns` | Buyer xem danh sách yêu cầu trả hàng |
+| `GET` | `/api/v1/returns/{returnId}` | Buyer xem chi tiết và lịch sử trạng thái |
+| `POST` | `/api/v1/returns/{returnId}/cancel` | Buyer hủy yêu cầu còn chờ duyệt |
+| `POST` | `/api/v1/returns/{returnId}/dispatch` | Buyer khai báo đơn vị và mã vận chuyển hàng trả |
+| `GET` | `/api/v1/shops/{shopId}/returns` | Shop xem danh sách yêu cầu trả hàng |
+| `GET` | `/api/v1/shops/{shopId}/returns/{returnId}` | Shop xem chi tiết yêu cầu |
+| `POST` | `/api/v1/shops/{shopId}/returns/{returnId}/decision` | Shop duyệt hoặc từ chối |
+| `POST` | `/api/v1/shops/{shopId}/returns/{returnId}/receive` | Shop xác nhận nhận hàng và hoàn tồn kho |
+| `POST` | `/api/v1/shops/{shopId}/returns/{returnId}/manual-cod-refund` | Ghi nhận hoàn COD thủ công |
+
+Luồng chuẩn là `REQUESTED -> APPROVED -> RETURNING -> RECEIVED -> REFUNDED`; buyer có thể hủy ở
+`REQUESTED`, shop có thể từ chối thành `REJECTED`. Backend khóa dữ liệu khi thay đổi, kiểm tra tổng số lượng trả
+qua nhiều yêu cầu, phân bổ số tiền hoàn theo dòng hàng và ghi audit event. Nhận hàng tạo movement `RETURN_IN`;
+nếu toàn bộ dòng hàng đã được nhận trả thì đơn shop chuyển `RETURNED`.
+
+Hoàn COD chỉ được ghi nhận sau khi khoản COD đã `COLLECTED` hoặc `RECONCILED`, đúng toàn bộ số tiền của yêu cầu
+đã nhận và có mã tham chiếu duy nhất. Retry cùng số tiền/mã tham chiếu là idempotent. Xử lý return dùng quyền
+`shop.returns.respond`; hoàn tiền dùng quyền `shop.refunds.manage`.
+
+### Đánh giá sản phẩm
+
+| Method | Endpoint | Mô tả |
+|---|---|---|
+| `GET` | `/api/v1/products/{productId}/reviews` | Danh sách công khai, số lượng và điểm trung bình |
+| `POST` | `/api/v1/order-items/{orderItemId}/review` | Buyer đánh giá một dòng hàng đã giao, mỗi dòng một lần |
+| `PUT` | `/api/v1/reviews/{reviewId}` | Buyer cập nhật đánh giá của chính mình |
+| `PUT` | `/api/v1/shops/{shopId}/reviews/{reviewId}/reply` | Shop phản hồi đánh giá và thông báo buyer |
+
 ### Thông báo
 
 | Method | Endpoint | Mô tả |
@@ -312,12 +394,11 @@ Không dùng database production cho integration test. Bộ test có thể áp d
 
 ## Chưa triển khai
 
-- Xác minh email và quên mật khẩu.
 - OAuth, đăng nhập mạng xã hội và 2FA.
 - API quản trị role/permission.
-- Order, payment và shipping.
-- Return và refund.
-- Voucher và review.
+- Callback và đối soát thực tế cho MoMo, ZaloPay và VNPay.
+- Tự động tạo vận đơn/nhận webhook từ hãng vận chuyển; hiện tracking do shop cập nhật thủ công.
+- Voucher.
 
 ## Lưu ý bảo mật
 

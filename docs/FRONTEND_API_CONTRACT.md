@@ -1,7 +1,7 @@
 # Fashion Commerce Backend - Frontend API Contract
 
-Tài liệu này phản ánh các controller đang tồn tại trong source code. Shipping, voucher, review,
-return và refund chưa có controller nghiệp vụ hoàn chỉnh.
+Tài liệu này phản ánh các controller đang tồn tại trong source code. Seller có thể xử lý đơn và cập nhật
+tracking thủ công; tích hợp trực tiếp với hãng vận chuyển, voucher, return và refund chưa hoàn chỉnh.
 
 ## 1. Quy ước chung
 
@@ -971,14 +971,325 @@ Khi đặt COD thành công, backend khóa tồn kho theo thứ tự SKU, kiểm
 tạo movement `SALE`, payment intent `AWAITING_COLLECTION`, consume checkout snapshot và xóa các dòng đã mua khỏi
 cart trong cùng transaction. Hủy đơn trước khi shop xử lý sẽ hoàn tồn và tạo movement `RETURN_IN`.
 
-## 13. Chưa có API nghiệp vụ
+## 13. Seller order fulfillment
+
+| Method | Endpoint | Request | Response |
+|---|---|---|---|
+| GET | `/shops/{shopId}/orders?status=&limit=20&offset=0` | - | `200 SliceResponse<ShopOrderSummaryResponse>` |
+| GET | `/shops/{shopId}/orders/{shopOrderId}` | - | `200 ShopOrderDetailResponse` |
+| POST | `/shops/{shopId}/orders/{shopOrderId}/confirm` | `ConfirmShopOrderRequest` hoặc body rỗng | `200 ShopOrderDetailResponse` |
+| POST | `/shops/{shopId}/orders/{shopOrderId}/ready-to-ship` | - | `200 ShopOrderDetailResponse` |
+| POST | `/shops/{shopId}/orders/{shopOrderId}/cancel` | `CancelShopOrderRequest` | `200 ShopOrderDetailResponse` |
+| POST | `/shops/{shopId}/orders/{shopOrderId}/dispatch` | `DispatchShopOrderRequest` | `200 ShopOrderDetailResponse` |
+| POST | `/shops/{shopId}/orders/{shopOrderId}/shipment-status` | `UpdateShipmentStatusRequest` | `200 ShopOrderDetailResponse` |
+
+```ts
+interface ConfirmShopOrderRequest {
+  sellerNote?: string | null;             // tối đa 500 ký tự
+}
+
+interface CancelShopOrderRequest {
+  reason: string;                         // bắt buộc, tối đa 500 ký tự
+}
+
+interface DispatchShopOrderRequest {
+  carrierCode: string;                    // GHN, GHTK, VIETTEL_POST hoặc provider đã cấu hình
+  serviceCode?: string | null;
+  trackingNumber?: string | null;
+  estimatedDeliveryAt?: string | null;    // ISO-8601, phải ở tương lai
+}
+
+type ShipmentStatus =
+  | "PICKED_UP"
+  | "IN_TRANSIT"
+  | "OUT_FOR_DELIVERY"
+  | "DELIVERED"
+  | "DELIVERY_FAILED"
+  | "RETURNING"
+  | "RETURNED";
+
+interface UpdateShipmentStatusRequest {
+  status: ShipmentStatus;
+  location?: string | null;
+  description?: string | null;
+  occurredAt?: string | null;             // mặc định là thời điểm backend nhận request
+}
+
+interface ShopOrderSummaryResponse {
+  id: string;
+  orderId: string;
+  orderNumber: string;
+  shopOrderNumber: string;
+  status: string;
+  paymentMethod: PaymentMethod;
+  currency: "VND";
+  totalMinor: number;
+  itemCount: number;
+  placedAt: string;
+  updatedAt: string;
+}
+
+interface ShipmentResponse {
+  id: string;
+  carrierCode: string;
+  serviceCode: string | null;
+  trackingNumber: string | null;
+  origin: Record<string, unknown>;
+  destination: RecipientSnapshot;
+  shippingFeeMinor: number;
+  status: ShipmentStatus;
+  shippedAt: string | null;
+  estimatedDeliveryAt: string | null;
+  deliveredAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+  events: Array<{
+    id: string;
+    status: string;
+    location: string | null;
+    description: string | null;
+    occurredAt: string;
+    createdAt: string;
+  }>;
+}
+```
+
+`ShopOrderDetailResponse` chứa các field summary cùng `shopId`, `buyerId`, `recipient`, các tổng tiền,
+`buyerNote`, `sellerNote`, các mốc thời gian, `items: OrderItemResponse[]` và `shipment: ShipmentResponse | null`.
+
+Luồng đơn shop bình thường là `PENDING_CONFIRMATION -> PROCESSING -> READY_TO_SHIP -> SHIPPED -> COMPLETED`.
+Seller chỉ được hủy ở ba trạng thái đầu; backend hoàn tồn kho và đồng bộ lại tổng tiền/payment intent của đơn tổng.
+`dispatch` chỉ chấp nhận provider đã được shop bật và có pickup address active. Đây là bàn giao thủ công, không gọi
+API hãng vận chuyển.
+
+Luồng tracking hợp lệ: `PICKED_UP -> IN_TRANSIT -> OUT_FOR_DELIVERY -> DELIVERED`; có thể chuyển sang
+`DELIVERY_FAILED`, thử lại `IN_TRANSIT`, hoặc `RETURNING -> RETURNED`. `DELIVERED` tự hoàn tất đơn shop.
+Mỗi thay đổi ghi status history, đồng bộ trạng thái đơn tổng và tạo notification cho buyer trong cùng transaction.
+
+Quyền cần có: đọc dùng `shop.orders.read`, xác nhận/đóng gói/hủy dùng `shop.orders.process`, dispatch/tracking dùng
+`shop.shipping.update`. Lỗi chính: `404 SHOP_ORDER_NOT_FOUND`, `409 SHOP_ORDER_NOT_CONFIRMABLE`,
+`409 SHOP_ORDER_NOT_CANCELLABLE`, `409 SHOP_ORDER_NOT_DISPATCHABLE`, `409 SHIPMENT_TRANSITION_INVALID`,
+`422 SHIPPING_PROVIDER_NOT_CONFIGURED`.
+
+## 14. COD collection and reconciliation
+
+COD được theo dõi theo từng `shop_order`, không theo một cờ chung cho toàn checkout nhiều shop.
+
+| Method | Endpoint | Request | Response |
+|---|---|---|---|
+| GET | `/shops/{shopId}/cod-payments?status=&limit=20&offset=0` | - | `200 SliceResponse<CodCollectionSummaryResponse>` |
+| GET | `/shops/{shopId}/cod-payments/{collectionId}` | - | `200 CodCollectionResponse` |
+| POST | `/shops/{shopId}/cod-payments/{collectionId}/collect` | `ConfirmCodCollectionRequest` | `200 CodCollectionResponse` |
+| POST | `/shops/{shopId}/cod-payments/{collectionId}/fail` | `FailCodCollectionRequest` | `200 CodCollectionResponse` |
+| POST | `/shops/{shopId}/cod-payments/{collectionId}/reconcile` | `ReconcileCodCollectionRequest` | `200 CodCollectionResponse` |
+
+```ts
+type CodCollectionStatus =
+  | "AWAITING_COLLECTION"
+  | "COLLECTION_FAILED"
+  | "COLLECTED"
+  | "RECONCILED"
+  | "CANCELLED";
+
+interface ConfirmCodCollectionRequest {
+  amountCollectedMinor: number;
+  collectionReference: string;            // mã thu hộ/biên nhận, tối đa 160 ký tự
+  collectedAt?: string | null;
+  note?: string | null;
+}
+
+interface FailCodCollectionRequest {
+  reason: string;
+  occurredAt?: string | null;
+}
+
+interface ReconcileCodCollectionRequest {
+  reconciliationReference: string;        // mã phiên đối soát/chuyển tiền
+  reconciledAt?: string | null;
+  note?: string | null;
+}
+```
+
+`CodCollectionResponse` trả `id`, `paymentId`, order/shop-order id và number, `status`, số tiền dự kiến/đã thu,
+payment status cấp order, collection/reconciliation reference, người và thời điểm thao tác, `version` và danh sách
+`events`. Summary bỏ danh sách event và các field ghi chú chi tiết.
+
+Luồng chuẩn: `AWAITING_COLLECTION -> COLLECTED -> RECONCILED`. Nếu thu thất bại:
+`AWAITING_COLLECTION -> COLLECTION_FAILED -> COLLECTED`; bước retry chỉ được xác nhận sau khi shop order đã giao
+thành công. Số tiền thu phải bằng chính xác `expectedAmountMinor`. Cùng amount/reference hoặc reconciliation
+reference có thể retry idempotent; dữ liệu khác trả conflict.
+
+Payment intent cấp order chỉ chuyển `PAID` khi mọi COD collection chưa hủy đều là `COLLECTED`/`RECONCILED`;
+nếu tất cả đều thất bại thì chuyển `FAILED`. Hủy đơn trước dispatch tự chuyển collection sang `CANCELLED`.
+Mọi cập nhật khóa row, kiểm tra version và ghi immutable event. Endpoint cần quyền `shop.cod.manage`, được cấp cho
+`SHOP_OWNER`, `SHOP_MANAGER`, `SHOP_ORDERS` và `SHOP_FINANCE`.
+
+Lỗi chính: `404 COD_COLLECTION_NOT_FOUND`, `409 COD_ORDER_NOT_DELIVERED`,
+`409 COD_COLLECTION_NOT_COLLECTABLE`, `409 COD_COLLECTION_NOT_RECONCILABLE`,
+`422 COD_AMOUNT_MISMATCH`.
+
+## 15. Product reviews
+
+| Method | Endpoint | Request | Response |
+|---|---|---|---|
+| GET | `/products/{productId}/reviews?limit=20&offset=0` | - | `200 ProductReviewsResponse` (Public) |
+| POST | `/order-items/{orderItemId}/review` | `ReviewRequest` | `201 ReviewResponse` |
+| PUT | `/reviews/{reviewId}` | `ReviewRequest` | `200 ReviewResponse` |
+| PUT | `/shops/{shopId}/reviews/{reviewId}/reply` | `SellerReplyRequest` | `200 ReviewResponse` |
+
+```ts
+interface ReviewRequest {
+  rating: 1 | 2 | 3 | 4 | 5;
+  title?: string | null;                  // tối đa 180 ký tự
+  body?: string | null;                   // tối đa 5000 ký tự
+  mediaKeys?: string[] | null;            // tối đa 8 key
+}
+
+interface SellerReplyRequest {
+  reply: string;                          // bắt buộc, tối đa 5000 ký tự
+}
+
+interface ReviewResponse {
+  id: string;
+  orderItemId: string;
+  productId: string;
+  shopId: string;
+  rating: number;
+  title: string | null;
+  body: string | null;
+  mediaKeys: string[];
+  buyerDisplayName: string;
+  sellerReply: string | null;
+  sellerRepliedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+interface ProductReviewsResponse {
+  summary: { count: number; averageRating: number };
+  items: ReviewResponse[];
+  limit: number;
+  offset: number;
+  hasMore: boolean;
+}
+```
+
+Buyer chỉ được tạo review khi `orderItemId` thuộc tài khoản hiện tại, đơn shop đã `DELIVERED`/`COMPLETED` và
+dòng hàng chưa từng được review. Mỗi `orderItemId` chỉ có một review xác thực. Buyer có thể cập nhật review
+`PUBLISHED` của mình; shop cần quyền `shop.reviews.reply` để phản hồi và backend gửi notification cho buyer.
+
+Lỗi chính: `404 REVIEW_NOT_FOUND`, `409 REVIEW_NOT_EDITABLE`, `409 REVIEW_NOT_REPLYABLE`,
+`422 REVIEW_NOT_ELIGIBLE`.
+
+## 16. Wishlist
+
+| Method | Endpoint | Request | Response |
+|---|---|---|---|
+| GET | `/wishlist?limit=20&offset=0` | - | `200 SliceResponse<WishlistItemResponse>` |
+| PUT | `/wishlist/items/{productId}` | - | `200 WishlistItemResponse` |
+| DELETE | `/wishlist/items/{productId}` | - | `204` |
+
+```ts
+interface WishlistItemResponse {
+  productId: string;
+  shopId: string;
+  productName: string;
+  productSlug: string;
+  primaryImageKey: string | null;
+  primaryImageUrl: string | null;
+  minPriceMinor: number | null;
+  maxPriceMinor: number | null;
+  available: boolean;
+  addedAt: string;
+}
+```
+
+`PUT` và `DELETE` đều idempotent: gửi lại cùng request không tạo bản ghi trùng và không trả lỗi khi item đã bị xóa.
+Chỉ sản phẩm đang công khai mới được thêm; sản phẩm bị ẩn sau đó vẫn xuất hiện trong danh sách với
+`available=false` để frontend hiển thị trạng thái không còn bán và cho phép người dùng xóa. Tất cả endpoint cần
+quyền `wishlist.manage_own`. Lỗi riêng khi thêm sản phẩm không công khai: `404 WISHLIST_PRODUCT_NOT_FOUND`.
+
+## 17. Return and manual COD refund
+
+Buyer endpoints:
+
+| Method | Endpoint | Request | Response |
+|---|---|---|---|
+| POST | `/returns` | `CreateReturnRequest` | `201 ReturnResponse` |
+| GET | `/returns?limit=20&offset=0` | - | `200 SliceResponse<ReturnSummaryResponse>` |
+| GET | `/returns/{returnId}` | - | `200 ReturnResponse` |
+| POST | `/returns/{returnId}/cancel` | - | `200 ReturnResponse` |
+| POST | `/returns/{returnId}/dispatch` | `DispatchReturnRequest` | `200 ReturnResponse` |
+
+Shop endpoints:
+
+| Method | Endpoint | Request | Response |
+|---|---|---|---|
+| GET | `/shops/{shopId}/returns?limit=20&offset=0` | - | `200 SliceResponse<ReturnSummaryResponse>` |
+| GET | `/shops/{shopId}/returns/{returnId}` | - | `200 ReturnResponse` |
+| POST | `/shops/{shopId}/returns/{returnId}/decision` | `DecideReturnRequest` | `200 ReturnResponse` |
+| POST | `/shops/{shopId}/returns/{returnId}/receive` | `ReceiveReturnRequest` hoặc body rỗng | `200 ReturnResponse` |
+| POST | `/shops/{shopId}/returns/{returnId}/manual-cod-refund` | `ManualCodRefundRequest` | `200 ReturnResponse` |
+
+```ts
+interface CreateReturnRequest {
+  shopOrderId: string;
+  reasonCode: string;                     // [A-Z0-9_]+, tối đa 40 ký tự
+  description?: string | null;
+  evidenceKeys?: string[] | null;         // tối đa 8 key
+  items: Array<{ orderItemId: string; quantity: number }>;
+}
+
+interface DecideReturnRequest {
+  decision: "APPROVE" | "REJECT";
+  note?: string | null;
+}
+
+interface DispatchReturnRequest {
+  carrierCode: string;
+  trackingNumber: string;
+  shippedAt?: string | null;
+}
+
+interface ReceiveReturnRequest {
+  receivedAt?: string | null;
+  note?: string | null;
+}
+
+interface ManualCodRefundRequest {
+  amountMinor: number;
+  reference: string;                      // mã giao dịch hoàn tiền, tối đa 160 ký tự
+  processedAt?: string | null;
+  note?: string | null;
+}
+
+type ReturnStatus =
+  | "REQUESTED" | "APPROVED" | "REJECTED" | "RETURNING"
+  | "RECEIVED" | "REFUNDED" | "CANCELLED";
+```
+
+`ReturnResponse` gồm thông tin order/shop order, lý do và bằng chứng, trạng thái, vận đơn trả, các dòng hàng,
+`requestedRefundMinor`, refund (nếu có) và danh sách event. Mỗi dòng trả có số lượng đã mua, số lượng trả và tiền
+hoàn đã phân bổ. Summary chỉ chứa dữ liệu cần cho màn hình danh sách.
+
+Luồng chuẩn: `REQUESTED -> APPROVED -> RETURNING -> RECEIVED -> REFUNDED`. Buyer chỉ hủy được `REQUESTED`;
+shop có thể chuyển `REQUESTED -> REJECTED`. Shop cũng có thể nhận trực tiếp yêu cầu `APPROVED` nếu hàng được trả
+tại shop. Khi nhận, backend hoàn kho đúng một lần và chuyển đơn shop sang `RETURNED` nếu đã nhận trả toàn bộ.
+
+Hoàn COD thủ công chỉ hợp lệ khi return đã `RECEIVED`, COD collection đã `COLLECTED`/`RECONCILED`, và
+`amountMinor` bằng đúng `requestedRefundMinor`. Retry với cùng amount/reference trả kết quả cũ; dữ liệu khác trả
+conflict. Shop xử lý return cần `shop.returns.respond`; thao tác hoàn tiền cần `shop.refunds.manage`.
+
+Lỗi chính: `404 RETURN_NOT_FOUND`, `409 RETURN_NOT_CANCELLABLE`, `409 RETURN_NOT_DECIDABLE`,
+`409 RETURN_NOT_DISPATCHABLE`, `409 RETURN_NOT_RECEIVABLE`, `409 RETURN_NOT_REFUNDABLE`,
+`409 RETURN_ALREADY_REFUNDED`, `409 COD_REFUND_PAYMENT_NOT_COLLECTED`, `422 RETURN_NOT_ELIGIBLE`,
+`422 RETURN_QUANTITY_EXCEEDED`, `422 REFUND_AMOUNT_MISMATCH`.
+
+## 18. Chưa có API nghiệp vụ
 
 Các bảng database đã tồn tại nhưng hiện chưa có controller/service hoàn chỉnh cho:
 
 - payment callback cho các cổng online
-- seller order processing
-- shipment/tracking
+- tự động tạo vận đơn và nhận webhook từ hãng vận chuyển
 - voucher redemption
-- review
-- return/refund
 
