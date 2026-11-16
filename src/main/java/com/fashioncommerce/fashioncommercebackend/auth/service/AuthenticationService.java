@@ -79,6 +79,11 @@ public class AuthenticationService {
 
     @Transactional(noRollbackFor = InvalidCredentialsException.class)
     public TokenResponse login(LoginRequest request) {
+        return login(request, null, null);
+    }
+
+    @Transactional(noRollbackFor = InvalidCredentialsException.class)
+    public TokenResponse login(LoginRequest request, String deviceLabel, String userAgent) {
         if (request.password().getBytes(StandardCharsets.UTF_8).length > 72) throw new InvalidCredentialsException();
         User user = findForLogin(request.identifier());
         UserCredential credential = user == null ? null : credentials.findById(user.getId()).orElse(null);
@@ -92,7 +97,8 @@ public class AuthenticationService {
         credential.succeeded(now);
         user.loggedIn(now);
         String refresh = tokens.newRefreshToken();
-        UserSession session = new UserSession(UUID.randomUUID(), user.getId(), tokens.hash(refresh), now, now.plus(properties.refreshTtl()));
+        UserSession session = new UserSession(UUID.randomUUID(), user.getId(), tokens.hash(refresh), now,
+                now.plus(properties.refreshTtl()), limited(deviceLabel, 120), limited(userAgent, 1000));
         sessions.saveAndFlush(session);
         return tokens.issue(user.getId(), refresh, session.getExpiresAt());
     }
@@ -186,5 +192,11 @@ public class AuthenticationService {
 
     private static ApiException invalidRefresh() {
         return new ApiException(HttpStatus.UNAUTHORIZED, "AUTH_INVALID_REFRESH_TOKEN", "Invalid refresh token");
+    }
+
+    private static String limited(String value, int maxLength) {
+        if (value == null || value.isBlank()) return null;
+        String normalized = value.strip();
+        return normalized.length() <= maxLength ? normalized : normalized.substring(0, maxLength);
     }
 }

@@ -16,6 +16,7 @@ import com.fashioncommerce.fashioncommercebackend.commerce.returns.ReturnReposit
 import com.fashioncommerce.fashioncommercebackend.common.exception.ApiException;
 import com.fashioncommerce.fashioncommercebackend.common.notification.NotificationRepository;
 import com.fashioncommerce.fashioncommercebackend.common.response.SliceResponse;
+import com.fashioncommerce.fashioncommercebackend.finance.FinancePostingService;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
@@ -36,10 +37,13 @@ public class ReturnService {
 
     private final ReturnRepository returns;
     private final NotificationRepository notifications;
+    private final FinancePostingService finance;
 
-    public ReturnService(ReturnRepository returns, NotificationRepository notifications) {
+    public ReturnService(ReturnRepository returns, NotificationRepository notifications,
+                         FinancePostingService finance) {
         this.returns = returns;
         this.notifications = notifications;
+        this.finance = finance;
     }
 
     @Transactional
@@ -218,7 +222,8 @@ public class ReturnService {
                     "Refund amount must equal approved returned item amount");
         }
         Instant processedAt = eventTime(request.processedAt(), detail.receivedAt());
-        returns.refund(state, request.amountMinor(), request.reference(), actorId, processedAt, request.note());
+        var refund = returns.refund(state, request.amountMinor(), request.reference(), actorId, processedAt, request.note());
+        finance.recordRefund(shopId, state.shopOrderId(), refund.id(), request.amountMinor(), actorId, processedAt);
         notifications.create(state.buyerId(), "COD_REFUND_COMPLETED", "Đã hoàn tiền COD",
                 "Shop đã ghi nhận hoàn tiền COD thành công.",
                 Map.of("returnId", returnId.toString(), "amountMinor", request.amountMinor()));

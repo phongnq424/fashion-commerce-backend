@@ -77,7 +77,7 @@ class FashionCommerceBackendApplicationTests {
     }
 
     @Test void contextLoadsWithAllMigrationsAndValidatedEntityMappings() {
-        assertThat(jdbc.queryForObject("select count(*) from flyway_schema_history where success and version in ('1','1.1','2','3','4','5','6','7','8','9','10','11','12','13','14','15','16','17')", Integer.class)).isEqualTo(18);
+        assertThat(jdbc.queryForObject("select count(*) from flyway_schema_history where success and version in ('1','1.1','2','3','4','5','6','7','8','9','10','11','12','13','14','15','16','17','18','19','20','21','22','23','24')", Integer.class)).isEqualTo(25);
     }
     @Test void registrationPersistsCredentialCustomerAndVerifiedEmail() {
         UserResponse user = newUser();
@@ -113,7 +113,7 @@ class FashionCommerceBackendApplicationTests {
     }
     @Test void inactiveUserCannotRefreshOrLogin() {
         UserResponse user = newUser(); TokenResponse token = login(user);
-        jdbc.update("update users set status='SUSPENDED' where id=?", user.id());
+        jdbc.update("update users set status='SUSPENDED',status_reason='Integration test',status_changed_at=now() where id=?", user.id());
         // Clear the first-level persistence context so the lock reads the changed status.
         entityManager.clear();
         assertThatThrownBy(() -> auth.refresh(new RefreshRequest(token.refreshToken()))).isInstanceOf(com.fashioncommerce.fashioncommercebackend.common.exception.ApiException.class);
@@ -235,9 +235,9 @@ class FashionCommerceBackendApplicationTests {
                 "Integration Product", "IT-SKU", Map.of("SIZE", "M"), "integration/main.jpg",
                 "https://cdn.example/integration/main.jpg", 100_000, 2, 200_000);
         CheckoutShopSnapshot shop = new CheckoutShopSnapshot(UUID.randomUUID(), "Integration Shop", "integration-shop",
-                200_000, 30_000, 230_000, List.of(item));
+                200_000, 30_000, 0, 230_000, List.of(item));
         UUID snapshotId = commerce.createCheckoutSnapshot(buyer.id(), cart.id(), cart.version(), recipient,
-                List.of(shop), 200_000, 30_000, 230_000, Instant.now().plusSeconds(900));
+                List.of(shop), List.of(), 200_000, 30_000, 0, 230_000, Instant.now().plusSeconds(900));
 
         assertThat(jdbc.queryForObject("select status from checkout_snapshots where id=?", String.class, snapshotId))
                 .isEqualTo("READY");

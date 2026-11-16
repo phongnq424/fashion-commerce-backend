@@ -12,6 +12,7 @@ import com.fashioncommerce.fashioncommercebackend.commerce.repository.OrderRepos
 import com.fashioncommerce.fashioncommercebackend.commerce.repository.OrderRepository.*;
 import com.fashioncommerce.fashioncommercebackend.common.exception.ApiException;
 import com.fashioncommerce.fashioncommercebackend.common.response.SliceResponse;
+import com.fashioncommerce.fashioncommercebackend.commerce.voucher.VoucherService;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
@@ -28,11 +29,14 @@ public class OrderService {
     private final CommerceRepository commerce;
     private final OrderRepository orders;
     private final PaymentStrategyRegistry payments;
+    private final VoucherService vouchers;
 
-    public OrderService(CommerceRepository commerce, OrderRepository orders, PaymentStrategyRegistry payments) {
+    public OrderService(CommerceRepository commerce, OrderRepository orders, PaymentStrategyRegistry payments,
+                        VoucherService vouchers) {
         this.commerce = commerce;
         this.orders = orders;
         this.payments = payments;
+        this.vouchers = vouchers;
     }
 
     @Transactional(readOnly = true)
@@ -64,6 +68,9 @@ public class OrderService {
             throw checkoutChanged("Cart changed after checkout preview");
         }
         validateSnapshotTotals(snapshot);
+        if (!snapshot.appliedVouchers().isEmpty()) {
+            vouchers.validateForPlacement(buyerId, snapshot.shops(), snapshot.appliedVouchers());
+        }
 
         Instant now = Instant.now();
         PaymentMethodStrategy strategy = payments.required(request.paymentMethod());
@@ -93,17 +100,32 @@ public class OrderService {
             shopOrderIds.put(shop.shopId(), shopOrderId);
             shopOrders.add(new NewShopOrder(shopOrderId, orderId, shop.shopId(),
                     orderNumber + "-S%02d".formatted(shopSequence++), preparation.shopOrderStatus(),
-                    shop.itemsSubtotalMinor(), shop.shippingFeeMinor(), 0, shop.totalMinor(), buyerId));
+                    shop.itemsSubtotalMinor(), shop.shippingFeeMinor(), shop.discountMinor(),
+                    shop.totalMinor(), buyerId));
         }
         orders.insertShopOrders(shopOrders);
 
+        Map<UUID, AppliedVoucherSnapshot> voucherByShop = snapshot.appliedVouchers().stream()
+                .collect(java.util.stream.Collectors.toMap(AppliedVoucherSnapshot::shopId, value -> value));
+        Map<UUID, Long> itemDiscounts = new HashMap<>();
+        for (CheckoutShopSnapshot shop : snapshot.shops()) {
+            AppliedVoucherSnapshot voucher = voucherByShop.get(shop.shopId());
+            if (voucher != null && "ORDER".equals(voucher.appliesTo())) {
+                itemDiscounts.putAll(allocateItemDiscount(shop, voucher.discountMinor()));
+            }
+        }
         List<NewOrderItem> orderItems = snapshotItems.stream().map(value -> {
             CheckoutItemSnapshot item = value.item();
+            long discount = itemDiscounts.getOrDefault(item.cartItemId(), 0L);
             return new NewOrderItem(UUID.randomUUID(), shopOrderIds.get(value.shopId()), orderId, buyerId,
                     value.shopId(), item.productId(), item.variantId(), item.sellerSku(), item.productName(),
-                    item.options(), item.unitPriceMinor(), item.quantity(), 0, item.lineSubtotalMinor());
+                    item.options(), item.unitPriceMinor(), item.quantity(), discount,
+                    Math.subtractExact(item.lineSubtotalMinor(), discount));
         }).toList();
         orders.insertOrderItems(orderItems);
+        if (!snapshot.appliedVouchers().isEmpty()) {
+            vouchers.redeem(buyerId, orderId, shopOrderIds, snapshot.appliedVouchers());
+        }
         orders.applyInventory(orderItems, variants, preparation.inventoryMode(), preparation.expiresAt(), now);
         orders.insertPaymentIntent(orderId, orderNumber + "-" + request.paymentMethod(), request.paymentMethod(),
                 preparation.provider(), snapshot.grandTotalMinor(), snapshot.currency(), preparation.paymentStatus(),
@@ -199,26 +221,44 @@ public class OrderService {
     }
 
     private void validateSnapshotTotals(CheckoutSnapshotRow snapshot) {
-        if (snapshot.discountTotalMinor() != 0) {
-            throw checkoutChanged("Checkout discounts are not supported yet");
-        }
         long itemsSubtotal = 0;
         long shipping = 0;
+        long discount = 0;
         for (CheckoutShopSnapshot shop : snapshot.shops()) {
             long shopItems = shop.items().stream().mapToLong(item ->
                     Math.multiplyExact(item.unitPriceMinor(), item.quantity())).sum();
             if (shopItems != shop.itemsSubtotalMinor()
-                    || Math.addExact(shopItems, shop.shippingFeeMinor()) != shop.totalMinor()) {
+                    || shop.discountMinor() < 0
+                    || Math.subtractExact(Math.addExact(shopItems, shop.shippingFeeMinor()), shop.discountMinor())
+                    != shop.totalMinor()) {
                 throw checkoutChanged("Checkout totals are inconsistent");
             }
             itemsSubtotal = Math.addExact(itemsSubtotal, shopItems);
             shipping = Math.addExact(shipping, shop.shippingFeeMinor());
+            discount = Math.addExact(discount, shop.discountMinor());
         }
         if (itemsSubtotal != snapshot.itemsSubtotalMinor() || shipping != snapshot.shippingFeeMinor()
+                || discount != snapshot.discountTotalMinor()
+                || snapshot.appliedVouchers().stream().mapToLong(AppliedVoucherSnapshot::discountMinor).sum()
+                != snapshot.discountTotalMinor()
                 || Math.subtractExact(Math.addExact(itemsSubtotal, shipping), snapshot.discountTotalMinor())
                 != snapshot.grandTotalMinor()) {
             throw checkoutChanged("Checkout totals are inconsistent");
         }
+    }
+
+    private Map<UUID, Long> allocateItemDiscount(CheckoutShopSnapshot shop, long totalDiscount) {
+        Map<UUID, Long> result = new LinkedHashMap<>();
+        long allocated = 0;
+        for (int index = 0; index < shop.items().size(); index++) {
+            CheckoutItemSnapshot item = shop.items().get(index);
+            long value = index == shop.items().size() - 1
+                    ? totalDiscount - allocated
+                    : Math.multiplyExact(totalDiscount, item.lineSubtotalMinor()) / shop.itemsSubtotalMinor();
+            result.put(item.cartItemId(), value);
+            allocated = Math.addExact(allocated, value);
+        }
+        return result;
     }
 
     private CheckoutSnapshotRow snapshot(UUID buyerId, UUID snapshotId, boolean lock) {

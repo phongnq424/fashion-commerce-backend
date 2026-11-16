@@ -13,6 +13,7 @@ public class User {
     @Column(name = "display_name", nullable = false, length = 120) private String displayName;
     @Column(nullable = false, length = 32) private String status;
     @Column(name = "email_verified_at") private Instant emailVerifiedAt;
+    @Column(name = "phone_verified_at") private Instant phoneVerifiedAt;
     @Column(name = "last_login_at") private Instant lastLoginAt;
     @Column(name = "created_at", nullable = false, updatable = false) private Instant createdAt;
     @Column(name = "updated_at", nullable = false) private Instant updatedAt;
@@ -33,6 +34,16 @@ public class User {
     public String getStatus() { return status; }
     public Instant getEmailVerifiedAt() { return emailVerifiedAt; }
     public Instant getLastLoginAt() { return lastLoginAt; }
+    public Instant getPhoneVerifiedAt() { return phoneVerifiedAt; }
+    public Instant getCreatedAt() { return createdAt; }
     public boolean isActive() { return "ACTIVE".equals(status); }
     public void loggedIn(Instant now) { lastLoginAt = now; updatedAt = now; }
+    public void updateProfile(String newEmail, String newPhone, String newDisplayName, Instant now) {
+        if (!email.equals(newEmail)) emailVerifiedAt = null;
+        if (!java.util.Objects.equals(phone, newPhone)) phoneVerifiedAt = null;
+        email = newEmail;
+        phone = newPhone;
+        displayName = newDisplayName;
+        updatedAt = now;
+    }
 }

@@ -6,6 +6,7 @@ import com.fashioncommerce.fashioncommercebackend.auth.service.*;
 import com.fashioncommerce.fashioncommercebackend.authorization.repository.AuthorizationRepository;
 import com.fashioncommerce.fashioncommercebackend.authorization.service.PlatformAuthorizationService;
 import com.fashioncommerce.fashioncommercebackend.common.exception.ApiExceptionHandler;
+import com.fashioncommerce.fashioncommercebackend.common.audit.AuditLogRepository;
 import com.fashioncommerce.fashioncommercebackend.security.config.SecurityConfiguration;
 import com.fashioncommerce.fashioncommercebackend.security.exception.SecurityErrorHandler;
 import com.fashioncommerce.fashioncommercebackend.security.jwt.JwtConfiguration;
@@ -13,6 +14,8 @@ import com.fashioncommerce.fashioncommercebackend.security.jwt.RevokedAccessToke
 import com.fashioncommerce.fashioncommercebackend.user.controller.CurrentUserController;
 import com.fashioncommerce.fashioncommercebackend.user.entity.User;
 import com.fashioncommerce.fashioncommercebackend.user.repository.UserRepository;
+import com.fashioncommerce.fashioncommercebackend.user.repository.UserCredentialRepository;
+import com.fashioncommerce.fashioncommercebackend.user.repository.UserSessionRepository;
 import com.fashioncommerce.fashioncommercebackend.user.service.CurrentUserService;
 import jakarta.servlet.DispatcherType;
 import jakarta.servlet.RequestDispatcher;
@@ -43,6 +46,9 @@ class SecurityHttpTests {
     @Autowired JwtEncoder encoder;
     @MockitoBean AuthenticationService authentication;
     @MockitoBean UserRepository users;
+    @MockitoBean UserCredentialRepository credentials;
+    @MockitoBean UserSessionRepository sessions;
+    @MockitoBean AuditLogRepository audit;
     @MockitoBean RevokedAccessTokenRepository revokedAccessTokens;
     @MockitoBean AuthorizationRepository authorization;
     private static final String KEY;
@@ -143,7 +149,8 @@ class SecurityHttpTests {
                 """)).andExpect(status().isCreated()).andExpect(jsonPath("$.roles[0]").value("CUSTOMER"));
     }
     @Test void loginErrorsAreGenericAndContainNoSecrets() throws Exception {
-        when(authentication.login(any())).thenThrow(new InvalidCredentialsException());
+        when(authentication.login(any(), nullable(String.class), nullable(String.class)))
+                .thenThrow(new InvalidCredentialsException());
         mvc.perform(post("/api/v1/auth/login").contentType(MediaType.APPLICATION_JSON).content("""
                 {"identifier":"me@example.com","password":"wrong"}
                 """)).andExpect(status().isUnauthorized()).andExpect(jsonPath("$.code").value("AUTH_INVALID_CREDENTIALS"))
@@ -174,7 +181,8 @@ class SecurityHttpTests {
                 .andExpect(jsonPath("$.message").value("Email already registered"));
     }
     @Test void unexpectedFailureIsSanitizedAndWrongContentTypeUses415() throws Exception {
-        when(authentication.login(any())).thenThrow(new IllegalStateException("sensitive-value"));
+        when(authentication.login(any(), nullable(String.class), nullable(String.class)))
+                .thenThrow(new IllegalStateException("sensitive-value"));
         mvc.perform(post("/api/v1/auth/login").contentType(MediaType.APPLICATION_JSON).content("""
                 {"identifier":"0901234567","password":"wrong"}
                 """)).andExpect(status().isInternalServerError()).andExpect(jsonPath("$.message").value("An internal error occurred"));

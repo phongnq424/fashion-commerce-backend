@@ -3,6 +3,7 @@ package com.fashioncommerce.fashioncommercebackend.commerce.cod;
 import com.fashioncommerce.fashioncommercebackend.commerce.cod.CodPaymentDtos.*;
 import com.fashioncommerce.fashioncommercebackend.commerce.cod.CodPaymentRepository.CodCollectionState;
 import com.fashioncommerce.fashioncommercebackend.common.exception.ApiException;
+import com.fashioncommerce.fashioncommercebackend.finance.FinancePostingService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -18,6 +19,7 @@ import static org.mockito.Mockito.*;
 
 class CodPaymentServiceTests {
     private final CodPaymentRepository collections = mock(CodPaymentRepository.class);
+    private final FinancePostingService finance = mock(FinancePostingService.class);
     private CodPaymentService service;
     private final UUID actor = UUID.randomUUID();
     private final UUID shopId = UUID.randomUUID();
@@ -28,8 +30,8 @@ class CodPaymentServiceTests {
 
     @BeforeEach
     void setUp() {
-        reset(collections);
-        service = new CodPaymentService(collections);
+        reset(collections, finance);
+        service = new CodPaymentService(collections, finance);
     }
 
     @Test
@@ -96,6 +98,22 @@ class CodPaymentServiceTests {
     }
 
     @Test
+    void reconciliationPostsShopSettlementInTheSameBusinessFlow() {
+        CodCollectionState state = state("COLLECTED", "COMPLETED", 230_000L, "COL-1", null);
+        CodCollectionResponse response = response("RECONCILED", 230_000L, "COL-1", null);
+        Instant reconciledAt = Instant.now().minusSeconds(10);
+        when(collections.forUpdate(shopId, collectionId)).thenReturn(Optional.of(state));
+        when(collections.collection(shopId, collectionId)).thenReturn(Optional.of(response));
+
+        assertThat(service.reconcile(actor, shopId, collectionId,
+                new ReconcileCodCollectionRequest("REC-1", reconciledAt, "Matched statement")))
+                .isSameAs(response);
+
+        verify(collections).reconcile(state, "REC-1", actor, reconciledAt, "Matched statement");
+        verify(finance).settleCod(shopId, shopOrderId, collectionId, actor, reconciledAt);
+    }
+
+    @Test
     void repeatedCollectionConfirmationWithSameFactsIsIdempotent() {
         CodCollectionState state = state("COLLECTED", "COMPLETED", 230_000L, "COL-1", null);
         CodCollectionResponse response = response("COLLECTED", 230_000L, "COL-1", null);
@@ -111,7 +129,7 @@ class CodPaymentServiceTests {
                                      String collectionReference, String reconciliationReference) {
         return new CodCollectionState(collectionId, paymentId, orderId, shopOrderId, shopId,
                 status, 230_000L, amount, collectionReference, null, reconciliationReference,
-                amount == null ? null : Instant.now().minusSeconds(60), Instant.now().minusSeconds(3600),
+                amount == null ? null : Instant.now().minusSeconds(60), null, Instant.now().minusSeconds(3600),
                 0, shopOrderStatus, "AWAITING_COLLECTION");
     }
 

@@ -178,6 +178,17 @@ public class OrderRepository {
         return order.map(this::assemble);
     }
 
+    /** Admin/support lookup is explicitly permission-guarded by the calling service. */
+    public Optional<OrderResponse> adminOrder(UUID orderId) {
+        Optional<OrderRow> order = jdbc.query("""
+                select id,order_number,buyer_id,currency,recipient_snapshot::text,payment_method,status,
+                       items_subtotal_minor,shipping_fee_minor,discount_total_minor,grand_total_minor,
+                       buyer_note,placed_at,paid_at,completed_at,cancelled_at
+                from orders where id=?
+                """, this::mapOrder, orderId).stream().findFirst();
+        return order.map(this::assemble);
+    }
+
     public List<OrderSummaryResponse> orderSummaries(UUID buyerId, int limitPlusOne, int offset) {
         return jdbc.query("""
                 select o.id,o.order_number,o.status,o.payment_method,o.grand_total_minor,o.currency,o.placed_at,
@@ -279,6 +290,7 @@ public class OrderRepository {
     }
 
     public void cancelOrder(UUID orderId, UUID buyerId, String fromStatus, String reason) {
+        releaseOrderVouchers(orderId);
         jdbc.update("""
                 insert into cod_collection_events
                     (id,cod_collection_id,from_status,to_status,actor_user_id,reason,occurred_at)
@@ -312,6 +324,23 @@ public class OrderRepository {
         insertOrderHistory(orderId, null, fromStatus, "CANCELLED", buyerId, reason);
     }
 
+    private void releaseOrderVouchers(UUID orderId) {
+        List<UUID> voucherIds = jdbc.queryForList("""
+                select voucher_id from voucher_redemptions
+                where order_id=? and status='APPLIED' order by voucher_id
+                """, UUID.class, orderId);
+        if (voucherIds.isEmpty()) return;
+        jdbc.update("""
+                update voucher_redemptions set status='RELEASED'
+                where order_id=? and status='APPLIED'
+                """, orderId);
+        for (UUID voucherId : voucherIds) {
+            jdbc.update("""
+                    update vouchers set used_count=greatest(0,used_count-1),version=version+1 where id=?
+                    """, voucherId);
+        }
+    }
+
     private OrderResponse assemble(OrderRow order) {
         List<ShopOrderRow> shopRows = shopOrders(order.id());
         Map<UUID, List<OrderItemResponse>> items = orderItems(order.id()).stream()
@@ -326,7 +355,17 @@ public class OrderRepository {
         return new OrderResponse(order.id(), order.orderNumber(), order.status(), order.currency(),
                 order.paymentMethod(), order.recipient(), order.itemsSubtotalMinor(), order.shippingFeeMinor(),
                 order.discountTotalMinor(), order.grandTotalMinor(), order.buyerNote(), order.placedAt(),
-                order.paidAt(), order.completedAt(), order.cancelledAt(), shops, payment);
+                order.paidAt(), order.completedAt(), order.cancelledAt(), shops, orderVouchers(order.id()), payment);
+    }
+
+    private List<AppliedVoucherSnapshot> orderVouchers(UUID orderId) {
+        return jdbc.query("""
+                select v.id voucher_id,v.shop_id,v.code,v.name,v.applies_to,vr.discount_minor
+                from voucher_redemptions vr join vouchers v on v.id=vr.voucher_id
+                where vr.order_id=? order by v.shop_id,v.id
+                """, (rs, row) -> new AppliedVoucherSnapshot(rs.getObject("voucher_id", UUID.class),
+                rs.getObject("shop_id", UUID.class), rs.getString("code"), rs.getString("name"),
+                rs.getString("applies_to"), rs.getLong("discount_minor")), orderId);
     }
 
     private List<ShopOrderRow> shopOrders(UUID orderId) {

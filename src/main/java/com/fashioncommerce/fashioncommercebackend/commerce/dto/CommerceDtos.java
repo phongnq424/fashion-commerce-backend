@@ -46,7 +46,9 @@ public final class CommerceDtos {
     public record CheckoutPreviewRequest(
             @NotNull @PositiveOrZero Long expectedCartVersion,
             @NotNull UUID addressId,
-            @Size(max = 100) Map<@NotNull UUID, @PositiveOrZero Long> expectedUnitPrices) { }
+            @Size(max = 100) Map<@NotNull UUID, @PositiveOrZero Long> expectedUnitPrices,
+            @Size(max = 100) List<@NotBlank @Size(max = 60)
+                    @Pattern(regexp = "[A-Za-z0-9_-]+") String> voucherCodes) { }
 
     public record RecipientSnapshot(
             String recipientName, String recipientPhone, String addressLine1, String addressLine2,
@@ -67,13 +69,19 @@ public final class CommerceDtos {
 
     public record CheckoutShopSnapshot(
             UUID shopId, String shopName, String shopSlug, long itemsSubtotalMinor,
-            long shippingFeeMinor, long totalMinor, List<CheckoutItemSnapshot> items) { }
+            long shippingFeeMinor, long discountMinor, long totalMinor,
+            List<CheckoutItemSnapshot> items) { }
+
+    public record AppliedVoucherSnapshot(
+            UUID voucherId, UUID shopId, String code, String name,
+            String appliesTo, long discountMinor) { }
 
     public record CheckoutPreviewResponse(
             UUID snapshotId, boolean readyForOrder, long cartVersion, String currency,
             RecipientSnapshot recipient, List<CheckoutShopSnapshot> shops,
             long itemsSubtotalMinor, long shippingFeeMinor, long discountTotalMinor,
-            long grandTotalMinor, List<CheckoutIssue> issues, Instant expiresAt) { }
+            long grandTotalMinor, List<AppliedVoucherSnapshot> appliedVouchers,
+            List<CheckoutIssue> issues, Instant expiresAt) { }
 
     public enum PaymentMethod { COD, MOMO, ZALOPAY, VNPAY }
 
@@ -115,7 +123,7 @@ public final class CommerceDtos {
             long itemsSubtotalMinor, long shippingFeeMinor, long discountTotalMinor,
             long grandTotalMinor, String buyerNote, Instant placedAt, Instant paidAt,
             Instant completedAt, Instant cancelledAt, List<ShopOrderResponse> shops,
-            PaymentResponse payment) { }
+            List<AppliedVoucherSnapshot> appliedVouchers, PaymentResponse payment) { }
 
     public record OrderSummaryResponse(
             UUID id, String orderNumber, String status, PaymentMethod paymentMethod,

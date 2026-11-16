@@ -1,7 +1,7 @@
 # Fashion Commerce Backend - Frontend API Contract
 
 Tài liệu này phản ánh các controller đang tồn tại trong source code. Seller có thể xử lý đơn và cập nhật
-tracking thủ công; tích hợp trực tiếp với hãng vận chuyển, voucher, return và refund chưa hoàn chỉnh.
+tracking thủ công; tích hợp trực tiếp với hãng vận chuyển và payment gateway chưa hoàn chỉnh.
 
 ## 1. Quy ước chung
 
@@ -853,6 +853,7 @@ interface CheckoutPreviewRequest {
   expectedCartVersion: number;
   addressId: string;
   expectedUnitPrices?: Record<string, number>; // key là variantId
+  voucherCodes?: string[];                     // tối đa một voucher cho mỗi shop
 }
 
 type CheckoutIssueCode =
@@ -884,6 +885,7 @@ interface CheckoutPreviewResponse {
     shopSlug: string;
     itemsSubtotalMinor: number;
     shippingFeeMinor: number;
+    discountMinor: number;
     totalMinor: number;
     items: Array<{
       cartItemId: string;
@@ -903,6 +905,14 @@ interface CheckoutPreviewResponse {
   shippingFeeMinor: number;
   discountTotalMinor: number;
   grandTotalMinor: number;
+  appliedVouchers: Array<{
+    voucherId: string;
+    shopId: string;
+    code: string;
+    name: string;
+    appliesTo: "ORDER" | "SHIPPING";
+    discountMinor: number;
+  }>;
   issues: Array<{
     cartItemId: string;
     variantId: string;
@@ -1285,11 +1295,169 @@ Lỗi chính: `404 RETURN_NOT_FOUND`, `409 RETURN_NOT_CANCELLABLE`, `409 RETURN_
 `409 RETURN_ALREADY_REFUNDED`, `409 COD_REFUND_PAYMENT_NOT_COLLECTED`, `422 RETURN_NOT_ELIGIBLE`,
 `422 RETURN_QUANTITY_EXCEEDED`, `422 REFUND_AMOUNT_MISMATCH`.
 
-## 18. Chưa có API nghiệp vụ
+## 18. Shop vouchers
+
+| Method | Endpoint | Request | Response |
+|---|---|---|---|
+| POST | `/shops/{shopId}/vouchers` | `CreateVoucherRequest` | `201 VoucherResponse` |
+| GET | `/shops/{shopId}/vouchers?limit=20&offset=0` | - | `200 SliceResponse<VoucherResponse>` |
+| GET | `/shops/{shopId}/vouchers/{voucherId}` | - | `200 VoucherResponse` |
+| PUT | `/shops/{shopId}/vouchers/{voucherId}` | `UpdateVoucherRequest` | `200 VoucherResponse` |
+| POST | `/shops/{shopId}/vouchers/{voucherId}/activate` | `ChangeVoucherStatusRequest` | `200 VoucherResponse` |
+| POST | `/shops/{shopId}/vouchers/{voucherId}/deactivate` | `ChangeVoucherStatusRequest` | `200 VoucherResponse` |
+| GET | `/vouchers/available?shopId=&subtotalMinor=&shippingFeeMinor=0` | - | `200 AvailableVoucherResponse[]` |
+
+```ts
+type VoucherAppliesTo = "ORDER" | "SHIPPING";
+type VoucherDiscountType = "PERCENT" | "FIXED";
+
+interface CreateVoucherRequest {
+  code: string;
+  name: string;
+  description?: string | null;
+  appliesTo: VoucherAppliesTo;
+  discountType: VoucherDiscountType;
+  discountRateBp?: number | null;         // 1000 = 10%, chỉ dùng với PERCENT
+  discountAmountMinor?: number | null;    // chỉ dùng với FIXED
+  maxDiscountMinor?: number | null;
+  minSpendMinor: number;
+  usageLimit: number;
+  perUserLimit: number;
+  startsAt: string;
+  endsAt: string;
+  active: boolean;
+}
+
+interface UpdateVoucherRequest extends Omit<CreateVoucherRequest, "code" | "active"> {
+  expectedVersion: number;
+}
+
+interface ChangeVoucherStatusRequest {
+  expectedVersion: number;
+  note?: string | null;
+}
+```
+
+`VoucherResponse` trả thêm `id`, `shopId`, `usedCount`, `active`, `version`, `createdAt`, `updatedAt`.
+`AvailableVoucherResponse` có `remainingUses`, `remainingUsesForBuyer` và `estimatedDiscountMinor`.
+
+Khi gọi `/checkout/preview`, frontend gửi mã trong `voucherCodes`. Backend trả `appliedVouchers`,
+`discountTotalMinor`; từng shop có `discountMinor` và `totalMinor` đã giảm. Voucher được kiểm tra lại dưới row lock
+khi đặt order. Voucher `ORDER` được phân bổ xuống order item để refund chính xác; voucher `SHIPPING` không giảm
+giá trị dòng hàng. Hủy order hoặc shop order sẽ release redemption và trả lượt sử dụng.
+
+Shop API cần `shop.voucher.manage`; buyer API và checkout cần `voucher.redeem_own`. Hiện hỗ trợ scope `SHOP`;
+schema vẫn giữ `PLATFORM` để mở rộng sau.
+
+Lỗi chính: `404 VOUCHER_NOT_FOUND`, `409 VOUCHER_VERSION_CONFLICT`, `409 VOUCHER_CHANGED`,
+`409 VOUCHER_CODE_EXISTS`, `422 VOUCHER_UNAVAILABLE`, `422 VOUCHER_MIN_SPEND_NOT_MET`,
+`422 VOUCHER_SHOP_LIMIT`, `422 VOUCHER_SHOP_NOT_IN_CHECKOUT`.
+
+## 19. Account and platform administration
+
+Account endpoints:
+
+| Method | Endpoint | Purpose |
+|---|---|---|
+| GET | `/users/me` | Current profile and active platform roles |
+| PATCH | `/users/me` | Update name/email/phone; email/phone changes require `currentPassword` |
+| POST | `/users/me/password` | Change password and revoke every login session/token |
+| GET | `/users/me/sessions?limit=20&offset=0` | Paginated login sessions without exposing token hashes |
+| DELETE | `/users/me/sessions/{sessionId}` | Revoke one owned refresh session |
+
+Login accepts the optional `X-Device-Label` header. Session responses include only device label, user agent,
+timestamps, revocation reason and active state.
+
+Administration endpoints:
+
+| Method | Endpoint | Required permission |
+|---|---|---|
+| GET | `/admin/users`, `/admin/users/{userId}` | `platform.users.read` |
+| POST | `/admin/users/{userId}/suspend`, `/activate` | `platform.users.manage` |
+| GET | `/admin/permissions`, `/admin/roles` | `platform.roles.manage` |
+| POST/PUT | `/admin/roles`, `/admin/roles/{roleId}`, `/admin/roles/{roleId}/permissions` | `platform.roles.manage` |
+| POST | `/admin/roles/{roleId}/activate`, `/deactivate` | `platform.roles.manage` |
+| PUT/DELETE | `/admin/users/{userId}/roles/{roleId}` | `platform.roles.manage` |
+| GET | `/admin/orders`, `/admin/orders/{orderId}` | `platform.orders.support_read` |
+| GET | `/admin/reviews` | `review.moderate` |
+| POST | `/admin/reviews/{reviewId}/hide`, `/restore` | `review.moderate` |
+
+User status and custom role mutations use `expectedVersion`. System roles and the base `CUSTOMER` assignment
+are immutable; the current/last active administrator cannot be suspended or demoted. User/role/session/review
+records are never hard-deleted by these APIs. State changes are audited, and hidden reviews disappear from public
+review queries immediately.
+
+## 20. Shop reports and finance
+
+Tất cả số tiền là integer minor unit VND. `from`/`to` có dạng `yyyy-MM-dd`, bao gồm cả hai đầu mút, mặc định 30
+ngày gần nhất và tối đa 366 ngày. Các API shop bên dưới cần `shop.sales.read`, riêng tạo/hủy payout cần
+`shop.payout.request`.
+
+| Method | Endpoint | Response/purpose |
+|---|---|---|
+| GET | `/shops/{shopId}/reports/sales?from=&to=` | `SalesReportResponse` gồm order metrics, finance metrics và daily series |
+| GET | `/shops/{shopId}/reports/top-products?from=&to=&limit=10` | Tối đa 100 sản phẩm theo net item revenue |
+| GET | `/shops/{shopId}/reports/order-statuses?from=&to=` | Số đơn theo trạng thái |
+| GET | `/shops/{shopId}/reports/finance.csv?from=&to=` | CSV UTF-8, tối đa 50.000 ledger entries |
+| GET | `/shops/{shopId}/finance/account` | Số dư khả dụng/đang giữ/đã payout |
+| GET | `/shops/{shopId}/finance/settings` | Fee basis points và minimum payout hiện hành |
+| GET | `/shops/{shopId}/finance/transactions?type=&limit=20&offset=0` | Ledger phân trang |
+| GET | `/shops/{shopId}/finance/settlements?limit=20&offset=0` | Settlement theo shop order |
+| POST | `/shops/{shopId}/finance/payouts` | Tạo payout; bắt buộc header `Idempotency-Key` |
+| GET | `/shops/{shopId}/finance/payouts?status=&limit=20&offset=0` | Payout của shop |
+| POST | `/shops/{shopId}/finance/payouts/{payoutId}/cancel` | Chỉ hủy được `REQUESTED` |
+
+```ts
+interface FinanceAccountResponse {
+  shopId: string;
+  currency: "VND";
+  availableBalanceMinor: number;
+  pendingPayoutMinor: number;
+  paidOutMinor: number;
+  version: number;
+  updatedAt: string;
+}
+
+interface FinancialMetrics {
+  grossSalesMinor: number;
+  platformFeeMinor: number;
+  refundedMinor: number;
+  feeReversedMinor: number;
+  netRevenueMinor: number;
+}
+
+interface CreatePayoutRequest { amountMinor: number; note?: string | null }
+interface PayoutDecisionRequest { expectedVersion: number; note: string }
+interface MarkPayoutPaidRequest {
+  expectedVersion: number;
+  paymentReference: string;
+  note?: string | null;
+  paidAt?: string | null;
+}
+```
+
+Admin dùng permission `platform.finance.manage`:
+
+| Method | Endpoint | Purpose |
+|---|---|---|
+| GET | `/admin/finance/payouts?status=&limit=20&offset=0` | Hàng đợi payout toàn platform |
+| POST | `/admin/finance/payouts/{payoutId}/approve` | `REQUESTED -> APPROVED` |
+| POST | `/admin/finance/payouts/{payoutId}/reject` | `REQUESTED/APPROVED -> REJECTED`, trả tiền đang giữ |
+| POST | `/admin/finance/payouts/{payoutId}/paid` | `APPROVED -> PAID`, mã thanh toán là duy nhất |
+| PUT | `/admin/finance/shops/{shopId}/settings` | `{ platformFeeRateBp, minimumPayoutMinor, expectedVersion }` |
+
+Doanh thu shop chỉ vào ledger sau khi COD `RECONCILED`. Ledger types là `SALE_CREDIT`, `PLATFORM_FEE`,
+`REFUND_DEBIT`, `FEE_REVERSAL`, `PAYOUT_RESERVED`, `PAYOUT_RELEASED`, `PAYOUT_PAID`. Refund có thể làm
+`availableBalanceMinor` âm để thể hiện nghĩa vụ shop còn thiếu; khi đó không thể tạo payout mới.
+
+Lỗi chính: `400 REPORT_PERIOD_INVALID`, `400 IDEMPOTENCY_KEY_INVALID`, `409 FINANCE_VERSION_CONFLICT`,
+`409 PAYOUT_BALANCE_INSUFFICIENT`, `409 PAYOUT_IDEMPOTENCY_CONFLICT`, `409 PAYOUT_REFERENCE_EXISTS`,
+`422 PAYOUT_BELOW_MINIMUM`, `413 FINANCE_EXPORT_TOO_LARGE`.
+
+## 21. Chưa có API nghiệp vụ
 
 Các bảng database đã tồn tại nhưng hiện chưa có controller/service hoàn chỉnh cho:
 
 - payment callback cho các cổng online
 - tự động tạo vận đơn và nhận webhook từ hãng vận chuyển
-- voucher redemption
 

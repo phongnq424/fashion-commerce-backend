@@ -39,5 +39,23 @@ public class ModerationActionRepository {
                 values (?, ?, ?, ?, ?, ?, ?)
                 """, UUID.randomUUID(), moderatorId, productId, action, reason, previousStatus, newStatus);
     }
+
+    public void reviewDecision(UUID moderatorId, UUID reviewId, String action, String reason,
+                               String previousStatus, String newStatus) {
+        jdbc.update("""
+                insert into moderation_actions
+                    (id, moderator_user_id, target_review_id, action, reason, previous_status, new_status)
+                values (?, ?, ?, ?, ?, ?, ?)
+                """, UUID.randomUUID(), moderatorId, reviewId, action, reason, previousStatus, newStatus);
+    }
+
+    public void userDecision(UUID moderatorId, UUID userId, String action, String reason,
+                             String previousStatus, String newStatus) {
+        jdbc.update("""
+                insert into moderation_actions
+                    (id, moderator_user_id, target_user_id, action, reason, previous_status, new_status)
+                values (?, ?, ?, ?, ?, ?, ?)
+                """, UUID.randomUUID(), moderatorId, userId, action, reason, previousStatus, newStatus);
+    }
 }
 

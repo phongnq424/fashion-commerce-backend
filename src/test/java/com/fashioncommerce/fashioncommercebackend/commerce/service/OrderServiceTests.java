@@ -12,6 +12,7 @@ import com.fashioncommerce.fashioncommercebackend.commerce.repository.OrderRepos
 import com.fashioncommerce.fashioncommercebackend.commerce.repository.OrderRepository.IdempotencyRow;
 import com.fashioncommerce.fashioncommercebackend.commerce.repository.OrderRepository.VariantOrderRow;
 import com.fashioncommerce.fashioncommercebackend.common.exception.ApiException;
+import com.fashioncommerce.fashioncommercebackend.commerce.voucher.VoucherService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -29,6 +30,7 @@ class OrderServiceTests {
     private final OrderRepository orders = mock(OrderRepository.class);
     private final PaymentStrategyRegistry payments = mock(PaymentStrategyRegistry.class);
     private final PaymentMethodStrategy cod = mock(PaymentMethodStrategy.class);
+    private final VoucherService vouchers = mock(VoucherService.class);
     private OrderService service;
     private final UUID buyerId = UUID.randomUUID();
     private final UUID cartId = UUID.randomUUID();
@@ -37,8 +39,8 @@ class OrderServiceTests {
 
     @BeforeEach
     void setUp() {
-        reset(commerce, orders, payments, cod);
-        service = new OrderService(commerce, orders, payments);
+        reset(commerce, orders, payments, cod, vouchers);
+        service = new OrderService(commerce, orders, payments, vouchers);
     }
 
     @Test
@@ -98,6 +100,10 @@ class OrderServiceTests {
 
         assertThat(result.status()).isEqualTo("CONFIRMED");
         verify(orders).applyInventory(anyList(), anyMap(), eq(InventoryMode.COMMIT), isNull(), any());
+        verify(orders).insertOrderItems(argThat(items -> items.size() == 1
+                && items.getFirst().discountMinor() == 50_000
+                && items.getFirst().lineTotalMinor() == 150_000));
+        verify(vouchers).redeem(eq(buyerId), eq(result.id()), anyMap(), eq(snapshot.appliedVouchers()));
         verify(commerce).consumeCheckoutSnapshot(eq(snapshotId), eq(result.id()));
         verify(orders).completeIdempotency(buyerId, "checkout-123", result.id());
     }
@@ -112,18 +118,20 @@ class OrderServiceTests {
                 UUID.randomUUID(), "Product", "SKU", Map.of("SIZE", "M"), null, null,
                 100_000, 2, 200_000);
         CheckoutShopSnapshot shop = new CheckoutShopSnapshot(shopId, "Shop", "shop", 200_000,
-                30_000, 230_000, List.of(item));
+                30_000, 50_000, 180_000, List.of(item));
+        AppliedVoucherSnapshot voucher = new AppliedVoucherSnapshot(UUID.randomUUID(), shopId,
+                "SAVE50", "Save 50k", "ORDER", 50_000);
         RecipientSnapshot recipient = new RecipientSnapshot("Buyer", "0900000000", "Address", null,
                 "Ward", "District", "HCM", "79", null, "VN");
         return new CheckoutSnapshotRow(snapshotId, buyerId, cartId, 4, "VND", recipient,
-                List.of(shop), 200_000, 30_000, 0, 230_000, "READY",
+                List.of(shop), List.of(voucher), 200_000, 30_000, 50_000, 180_000, "READY",
                 now.plusSeconds(900), null, null, now);
     }
 
     private OrderResponse response(UUID id) {
         return new OrderResponse(id, "ORD-TEST", "CONFIRMED", "VND", PaymentMethod.COD,
                 snapshot().recipient(), 200_000, 30_000, 0, 230_000, "Leave at reception",
-                now, null, null, null, List.of(), null);
+                now, null, null, null, List.of(), List.of(), null);
     }
 
     private String hash(PlaceOrderRequest request) {

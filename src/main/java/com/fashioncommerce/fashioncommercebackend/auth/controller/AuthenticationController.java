@@ -38,8 +38,11 @@ public class AuthenticationController {
     }
 
     @PostMapping("/login")
-    public ResponseEntity<TokenResponse> login(@Valid @RequestBody LoginRequest request) {
-        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(service.login(request));
+    public ResponseEntity<TokenResponse> login(@Valid @RequestBody LoginRequest request,
+                                               @RequestHeader(value = "X-Device-Label", required = false) String deviceLabel,
+                                               @RequestHeader(value = "User-Agent", required = false) String userAgent) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .body(service.login(request, deviceLabel, userAgent));
     }
 
     @PostMapping("/refresh")

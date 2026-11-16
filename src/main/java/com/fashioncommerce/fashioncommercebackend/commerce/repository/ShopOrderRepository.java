@@ -85,7 +85,10 @@ public class ShopOrderRepository {
             throw new IllegalStateException("Shop order state changed while locked");
         }
         insertHistory(null, order.id(), order.status(), toStatus, actor, note);
-        if ("CANCELLED".equals(toStatus)) cancelCodCollection(order.id(), actor, note);
+        if ("CANCELLED".equals(toStatus)) {
+            cancelCodCollection(order.id(), actor, note);
+            releaseShopVoucher(order.id());
+        }
     }
 
     public OriginConfiguration origin(UUID shopId, String carrierCode) {
@@ -256,6 +259,23 @@ public class ShopOrderRepository {
                 update cod_collections set status='CANCELLED',failure_reason=null,version=version+1
                 where shop_order_id=? and status in ('AWAITING_COLLECTION','COLLECTION_FAILED')
                 """, shopOrderId);
+    }
+
+    private void releaseShopVoucher(UUID shopOrderId) {
+        List<UUID> voucherIds = jdbc.queryForList("""
+                select voucher_id from voucher_redemptions
+                where shop_order_id=? and status='APPLIED' order by voucher_id
+                """, UUID.class, shopOrderId);
+        if (voucherIds.isEmpty()) return;
+        jdbc.update("""
+                update voucher_redemptions set status='RELEASED'
+                where shop_order_id=? and status='APPLIED'
+                """, shopOrderId);
+        for (UUID voucherId : voucherIds) {
+            jdbc.update("""
+                    update vouchers set used_count=greatest(0,used_count-1),version=version+1 where id=?
+                    """, voucherId);
+        }
     }
 
     private void synchronizeCodPayment(UUID orderId) {

@@ -5,6 +5,8 @@ import com.fashioncommerce.fashioncommercebackend.commerce.repository.CommerceRe
 import com.fashioncommerce.fashioncommercebackend.commerce.repository.CommerceRepository.*;
 import com.fashioncommerce.fashioncommercebackend.common.asset.AssetUrlResolver;
 import com.fashioncommerce.fashioncommercebackend.common.exception.ApiException;
+import com.fashioncommerce.fashioncommercebackend.commerce.voucher.VoucherService;
+import com.fashioncommerce.fashioncommercebackend.commerce.voucher.VoucherService.VoucherQuote;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -18,6 +20,7 @@ import static org.mockito.Mockito.*;
 class CommerceServiceTests {
     private final CommerceRepository commerce = mock(CommerceRepository.class);
     private final AssetUrlResolver assetUrls = mock(AssetUrlResolver.class);
+    private final VoucherService vouchers = mock(VoucherService.class);
     private CommerceService service;
     private final UUID buyerId = UUID.randomUUID();
     private final UUID cartId = UUID.randomUUID();
@@ -25,12 +28,14 @@ class CommerceServiceTests {
 
     @BeforeEach
     void setUp() {
-        reset(commerce, assetUrls);
+        reset(commerce, assetUrls, vouchers);
         when(assetUrls.publicUrl(any())).thenAnswer(invocation -> {
             String key = invocation.getArgument(0);
             return key == null ? null : "https://cdn.example/" + key;
         });
-        service = new CommerceService(commerce, assetUrls);
+        when(vouchers.quote(eq(buyerId), anyList(), any())).thenAnswer(invocation ->
+                new VoucherQuote(invocation.getArgument(1), List.of(), 0));
+        service = new CommerceService(commerce, assetUrls, vouchers);
     }
 
     @Test
@@ -94,11 +99,11 @@ class CommerceServiceTests {
         when(commerce.cartItems(cartId)).thenReturn(List.of(first, second));
         UUID snapshotId = UUID.randomUUID();
         when(commerce.createCheckoutSnapshot(eq(buyerId), eq(cartId), eq(4L), any(), anyList(),
-                eq(320_000L), eq(30_000L), eq(350_000L), any())).thenReturn(snapshotId);
+                eq(List.of()), eq(320_000L), eq(30_000L), eq(0L), eq(350_000L), any())).thenReturn(snapshotId);
 
         CheckoutPreviewResponse result = service.checkoutPreview(buyerId,
                 new CheckoutPreviewRequest(4L, address.id(), Map.of(
-                        first.variantId(), 120_000L, second.variantId(), 80_000L)));
+                        first.variantId(), 120_000L, second.variantId(), 80_000L), List.of()));
 
         assertThat(result.readyForOrder()).isTrue();
         assertThat(result.snapshotId()).isEqualTo(snapshotId);
@@ -118,14 +123,14 @@ class CommerceServiceTests {
         when(commerce.cartItems(cartId)).thenReturn(List.of(item));
 
         CheckoutPreviewResponse result = service.checkoutPreview(buyerId,
-                new CheckoutPreviewRequest(2L, address.id(), Map.of(item.variantId(), 140_000L)));
+                new CheckoutPreviewRequest(2L, address.id(), Map.of(item.variantId(), 140_000L), List.of()));
 
         assertThat(result.readyForOrder()).isFalse();
         assertThat(result.snapshotId()).isNull();
         assertThat(result.issues()).extracting(CheckoutIssue::code)
                 .containsExactly(CheckoutIssueCode.INSUFFICIENT_STOCK, CheckoutIssueCode.PRICE_CHANGED);
-        verify(commerce, never()).createCheckoutSnapshot(any(), any(), anyLong(), any(), anyList(),
-                anyLong(), anyLong(), anyLong(), any());
+        verify(commerce, never()).createCheckoutSnapshot(any(), any(), anyLong(), any(), anyList(), anyList(),
+                anyLong(), anyLong(), anyLong(), anyLong(), any());
     }
 
     @Test

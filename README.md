@@ -31,6 +31,9 @@ Repo hiện đã hoàn thành nền tảng cơ sở dữ liệu, xác thực/ph�
 - Wishlist cá nhân: xem, thêm và xóa sản phẩm yêu thích theo cách idempotent.
 - COD theo từng đơn shop: xác nhận thu tiền, ghi nhận thất bại, retry và đối soát có audit trail.
 - Return/refund: buyer chọn dòng hàng và số lượng trả, shop duyệt, nhận hàng hoàn kho và ghi nhận hoàn COD thủ công.
+- Voucher theo shop: quản lý chiến dịch, giới hạn lượt dùng, áp dụng khi checkout và tự hoàn lượt khi hủy đơn.
+- Quản trị platform và tài khoản: khóa/mở user, role/permission, tra cứu đơn, kiểm duyệt review, cập nhật hồ sơ/mật khẩu và thu hồi session.
+- Báo cáo và tài chính shop: doanh số theo kỳ, top sản phẩm, sổ cái bất biến, phí sàn, settlement COD và payout có phê duyệt.
 
 ## Công nghệ
 
@@ -50,6 +53,7 @@ src/main/java/com/fashioncommerce/fashioncommercebackend
 ├── authorization    # Phân quyền platform và shop
 ├── commerce         # Địa chỉ, cart, checkout, order, payment và fulfillment
 ├── common           # Xử lý lỗi và kiểm tra schema
+├── finance          # Báo cáo shop, settlement, ledger, phí sàn và payout
 ├── product          # Catalog, SKU, tồn kho và hậu kiểm sản phẩm
 ├── security         # JWT, Spring Security và CORS
 ├── user             # User, credential, session và thông tin cá nhân
@@ -62,7 +66,7 @@ src/main/resources
 
 ## Cơ sở dữ liệu
 
-Repo có 22 migration, tạo tổng cộng 66 bảng:
+Repo có 25 migration, tạo tổng cộng 73 bảng:
 
 | Migration | Phạm vi |
 |---|---|
@@ -88,6 +92,9 @@ Repo có 22 migration, tạo tổng cộng 66 bảng:
 | `V19` | Permission và index phục vụ Wishlist API |
 | `V20` | Thu hộ và đối soát COD theo từng đơn shop, kèm lịch sử chuyển trạng thái |
 | `V21` | Vòng đời return, vận đơn trả, audit event, hoàn kho và hoàn COD thủ công |
+| `V22` | Quản lý voucher shop, audit event và voucher snapshot bất biến cho checkout |
+| `V23` | Quản trị user/role/permission/review, cập nhật tài khoản, đổi mật khẩu và quản lý phiên đăng nhập |
+| `V24` | Báo cáo shop, cấu hình phí, settlement COD, sổ cái tài chính và quy trình payout |
 
 Flyway bị tắt mặc định để tránh vô tình thay đổi sai database. Chỉ bật migration trên database development hoặc test đã được xác nhận.
 
@@ -333,6 +340,48 @@ Hoàn COD chỉ được ghi nhận sau khi khoản COD đã `COLLECTED` hoặc 
 đã nhận và có mã tham chiếu duy nhất. Retry cùng số tiền/mã tham chiếu là idempotent. Xử lý return dùng quyền
 `shop.returns.respond`; hoàn tiền dùng quyền `shop.refunds.manage`.
 
+### Voucher và khuyến mãi theo shop
+
+| Method | Endpoint | Mô tả |
+|---|---|---|
+| `POST` | `/api/v1/shops/{shopId}/vouchers` | Shop tạo voucher |
+| `GET` | `/api/v1/shops/{shopId}/vouchers` | Danh sách voucher và phân trang |
+| `GET` | `/api/v1/shops/{shopId}/vouchers/{voucherId}` | Chi tiết voucher |
+| `PUT` | `/api/v1/shops/{shopId}/vouchers/{voucherId}` | Cập nhật bằng optimistic version |
+| `POST` | `/api/v1/shops/{shopId}/vouchers/{voucherId}/activate` | Kích hoạt voucher |
+| `POST` | `/api/v1/shops/{shopId}/vouchers/{voucherId}/deactivate` | Tạm ngưng voucher |
+| `GET` | `/api/v1/vouchers/available` | Buyer xem voucher khả dụng của shop |
+
+Voucher hỗ trợ giảm theo phần trăm hoặc số tiền cố định, áp dụng cho giá trị hàng hoặc phí vận chuyển, có giá trị
+đơn tối thiểu, mức giảm tối đa, thời gian hiệu lực, tổng lượt và lượt trên mỗi buyer. Checkout nhận `voucherCodes`,
+lưu quote bất biến và kiểm tra lại voucher bằng row lock khi đặt hàng. Mỗi shop dùng tối đa một voucher trong một
+checkout. Hủy đơn hoặc đơn shop sẽ release redemption và trả lại lượt dùng.
+
+### Báo cáo và tài chính shop
+
+| Method | Endpoint | Mô tả |
+|---|---|---|
+| `GET` | `/api/v1/shops/{shopId}/reports/sales` | Doanh số, phí, refund, doanh thu ròng và chuỗi số liệu theo ngày |
+| `GET` | `/api/v1/shops/{shopId}/reports/top-products` | Top sản phẩm theo doanh thu ròng |
+| `GET` | `/api/v1/shops/{shopId}/reports/order-statuses` | Số đơn theo trạng thái |
+| `GET` | `/api/v1/shops/{shopId}/reports/finance.csv` | Xuất sổ cái trong kỳ, tối đa 50.000 dòng |
+| `GET` | `/api/v1/shops/{shopId}/finance/account` | Số dư khả dụng, đang chờ payout và đã chi |
+| `GET` | `/api/v1/shops/{shopId}/finance/transactions` | Sổ cái tài chính phân trang, có lọc loại bút toán |
+| `GET` | `/api/v1/shops/{shopId}/finance/settlements` | Settlement bất biến theo đơn shop |
+| `POST` | `/api/v1/shops/{shopId}/finance/payouts` | Yêu cầu rút tiền bằng `Idempotency-Key` |
+| `GET` | `/api/v1/shops/{shopId}/finance/payouts` | Danh sách payout của shop |
+| `POST` | `/api/v1/shops/{shopId}/finance/payouts/{payoutId}/cancel` | Hủy payout còn `REQUESTED` và hoàn tiền đang giữ |
+| `GET` | `/api/v1/admin/finance/payouts` | Admin tra cứu hàng đợi payout |
+| `POST` | `/api/v1/admin/finance/payouts/{payoutId}/approve` | Duyệt payout |
+| `POST` | `/api/v1/admin/finance/payouts/{payoutId}/reject` | Từ chối và giải phóng tiền đang giữ |
+| `POST` | `/api/v1/admin/finance/payouts/{payoutId}/paid` | Xác nhận đã chi bằng mã tham chiếu duy nhất |
+| `PUT` | `/api/v1/admin/finance/shops/{shopId}/settings` | Cấu hình phí sàn và mức payout tối thiểu |
+
+Doanh thu chỉ được ghi nhận khi COD đã `RECONCILED`; mức phí được snapshot theo từng đơn và không bị tính lại
+khi cấu hình thay đổi. Hoàn tiền ghi bút toán âm và đảo phí theo tỷ lệ, lần hoàn cuối xử lý toàn bộ phần làm tròn.
+Yêu cầu payout giữ tiền ngay khi tạo, sau đó đi theo `REQUESTED -> APPROVED -> PAID`; từ chối hoặc hủy sẽ trả lại
+số dư khả dụng. Ledger, settlement và lịch sử payout không có API xóa để bảo toàn audit trail.
+
 ### Đánh giá sản phẩm
 
 | Method | Endpoint | Mô tả |
@@ -395,10 +444,8 @@ Không dùng database production cho integration test. Bộ test có thể áp d
 ## Chưa triển khai
 
 - OAuth, đăng nhập mạng xã hội và 2FA.
-- API quản trị role/permission.
 - Callback và đối soát thực tế cho MoMo, ZaloPay và VNPay.
 - Tự động tạo vận đơn/nhận webhook từ hãng vận chuyển; hiện tracking do shop cập nhật thủ công.
-- Voucher.
 
 ## Lưu ý bảo mật
 

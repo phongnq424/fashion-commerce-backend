@@ -99,6 +99,16 @@ public class ApiExceptionHandler {
             return error(HttpStatus.CONFLICT, "RETURN_ALREADY_REFUNDED", "Return request already has a refund", request);
         if ("ix_refunds_3".equals(constraint))
             return error(HttpStatus.CONFLICT, "REFUND_REFERENCE_EXISTS", "Refund reference already exists", request);
+        if ("uq_vouchers_code".equals(constraint))
+            return error(HttpStatus.CONFLICT, "VOUCHER_CODE_EXISTS", "Voucher code already exists", request);
+        if ("ix_voucher_redemptions_4".equals(constraint))
+            return error(HttpStatus.CONFLICT, "VOUCHER_SHOP_ALREADY_APPLIED", "Shop order already has a voucher", request);
+        if ("uq_roles_code".equals(constraint))
+            return error(HttpStatus.CONFLICT, "ROLE_CODE_EXISTS", "Role code already exists", request);
+        if ("uq_shop_payout_requests_idempotency".equals(constraint))
+            return error(HttpStatus.CONFLICT, "PAYOUT_IDEMPOTENCY_CONFLICT", "Idempotency key is already in use", request);
+        if ("uq_shop_payout_requests_reference".equals(constraint))
+            return error(HttpStatus.CONFLICT, "PAYOUT_REFERENCE_EXISTS", "Payment reference already exists", request);
         return internal(ex, request);
     }
 
@@ -126,7 +136,9 @@ public class ApiExceptionHandler {
                     "uq_product_variants_product_id_option_signature", "uq_products_shop_id_slug", "ix_products_5",
                     "ix_product_moderation_cases_open_reporter", "ix_user_addresses_2",
                     "ix_checkout_snapshots_ready_buyer", "uq_return_shipments_tracking",
-                    "uq_refunds_return_request", "ix_refunds_3"}) {
+                    "uq_refunds_return_request", "ix_refunds_3", "uq_vouchers_code",
+                    "ix_voucher_redemptions_4", "uq_roles_code", "uq_shop_payout_requests_idempotency",
+                    "uq_shop_payout_requests_reference"}) {
                 if (message.contains(known)) return known;
             }
         }

@@ -191,15 +191,16 @@ public class CommerceRepository {
 
     public UUID createCheckoutSnapshot(UUID buyerId, UUID cartId, long cartVersion,
                                        RecipientSnapshot recipient, List<CheckoutShopSnapshot> shops,
-                                       long itemsSubtotal, long shippingFee, long grandTotal, Instant expiresAt) {
+                                       List<AppliedVoucherSnapshot> appliedVouchers, long itemsSubtotal,
+                                       long shippingFee, long discountTotal, long grandTotal, Instant expiresAt) {
         UUID id = UUID.randomUUID();
         jdbc.update("""
                 insert into checkout_snapshots
-                    (id,buyer_id,cart_id,cart_version,recipient_snapshot,items_snapshot,
+                    (id,buyer_id,cart_id,cart_version,recipient_snapshot,items_snapshot,voucher_snapshot,
                      items_subtotal_minor,shipping_fee_minor,discount_total_minor,grand_total_minor,expires_at)
-                values (?,?,?,?,?::jsonb,?::jsonb,?,?,0,?,?)
-                """, id, buyerId, cartId, cartVersion, json(recipient), json(shops),
-                itemsSubtotal, shippingFee, grandTotal, java.sql.Timestamp.from(expiresAt));
+                values (?,?,?,?,?::jsonb,?::jsonb,?::jsonb,?,?,?,?,?)
+                """, id, buyerId, cartId, cartVersion, json(recipient), json(shops), json(appliedVouchers),
+                itemsSubtotal, shippingFee, discountTotal, grandTotal, java.sql.Timestamp.from(expiresAt));
         return id;
     }
 
@@ -207,7 +208,7 @@ public class CommerceRepository {
         String locking = lock ? " for update" : "";
         return jdbc.query("""
                 select id,buyer_id,cart_id,cart_version,currency,recipient_snapshot::text,
-                       items_snapshot::text,items_subtotal_minor,shipping_fee_minor,
+                       items_snapshot::text,voucher_snapshot::text,items_subtotal_minor,shipping_fee_minor,
                        discount_total_minor,grand_total_minor,status,expires_at,consumed_at,
                        order_id,created_at
                 from checkout_snapshots where id=? and buyer_id=?
@@ -271,9 +272,11 @@ public class CommerceRepository {
         try {
             RecipientSnapshot recipient = mapper.readValue(rs.getString("recipient_snapshot"), RecipientSnapshot.class);
             List<CheckoutShopSnapshot> shops = mapper.readValue(rs.getString("items_snapshot"), new TypeReference<>() { });
+            List<AppliedVoucherSnapshot> appliedVouchers = mapper.readValue(
+                    rs.getString("voucher_snapshot"), new TypeReference<>() { });
             return new CheckoutSnapshotRow(rs.getObject("id", UUID.class), rs.getObject("buyer_id", UUID.class),
                     rs.getObject("cart_id", UUID.class), rs.getLong("cart_version"), rs.getString("currency"),
-                    recipient, shops, rs.getLong("items_subtotal_minor"), rs.getLong("shipping_fee_minor"),
+                    recipient, shops, appliedVouchers, rs.getLong("items_subtotal_minor"), rs.getLong("shipping_fee_minor"),
                     rs.getLong("discount_total_minor"), rs.getLong("grand_total_minor"), rs.getString("status"),
                     instant(rs, "expires_at"), nullableInstant(rs, "consumed_at"),
                     rs.getObject("order_id", UUID.class), instant(rs, "created_at"));
@@ -336,6 +339,7 @@ public class CommerceRepository {
     public record CheckoutSnapshotRow(
             UUID id, UUID buyerId, UUID cartId, long cartVersion, String currency,
             RecipientSnapshot recipient, List<CheckoutShopSnapshot> shops,
+            List<AppliedVoucherSnapshot> appliedVouchers,
             long itemsSubtotalMinor, long shippingFeeMinor, long discountTotalMinor,
             long grandTotalMinor, String status, Instant expiresAt, Instant consumedAt,
             UUID orderId, Instant createdAt) { }

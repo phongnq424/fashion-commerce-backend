@@ -4,6 +4,7 @@ import com.fashioncommerce.fashioncommercebackend.commerce.cod.CodPaymentDtos.*;
 import com.fashioncommerce.fashioncommercebackend.commerce.cod.CodPaymentRepository.CodCollectionState;
 import com.fashioncommerce.fashioncommercebackend.common.exception.ApiException;
 import com.fashioncommerce.fashioncommercebackend.common.response.SliceResponse;
+import com.fashioncommerce.fashioncommercebackend.finance.FinancePostingService;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
@@ -17,9 +18,10 @@ public class CodPaymentService {
     private static final Set<String> STATUSES = Arrays.stream(CodCollectionStatus.values())
             .map(Enum::name).collect(java.util.stream.Collectors.toUnmodifiableSet());
     private final CodPaymentRepository collections;
+    private final FinancePostingService finance;
 
-    public CodPaymentService(CodPaymentRepository collections) {
-        this.collections = collections;
+    public CodPaymentService(CodPaymentRepository collections, FinancePostingService finance) {
+        this.collections = collections; this.finance = finance;
     }
 
     @Transactional(readOnly = true)
@@ -90,7 +92,11 @@ public class CodPaymentService {
         CodCollectionState state = requiredForUpdate(shopId, collectionId);
         String reference = request.reconciliationReference().strip();
         if ("RECONCILED".equals(state.status())) {
-            if (reference.equals(state.reconciliationReference())) return required(shopId, collectionId);
+            if (reference.equals(state.reconciliationReference())) {
+                finance.settleCod(shopId, state.shopOrderId(), state.id(), actor,
+                        state.reconciledAt() == null ? Instant.now() : state.reconciledAt());
+                return required(shopId, collectionId);
+            }
             throw conflict("COD_COLLECTION_ALREADY_RECONCILED",
                     "COD collection was already reconciled with a different reference");
         }
@@ -98,6 +104,7 @@ public class CodPaymentService {
         Instant occurredAt = eventTime(request.reconciledAt(), state.collectedAt(),
                 "COD_RECONCILIATION_TIME_INVALID");
         collections.reconcile(state, reference, actor, occurredAt, request.note());
+        finance.settleCod(shopId, state.shopOrderId(), state.id(), actor, occurredAt);
         return required(shopId, collectionId);
     }
 

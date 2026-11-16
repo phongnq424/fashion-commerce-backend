@@ -46,7 +46,7 @@ public class CodPaymentRepository {
         return jdbc.query("""
                 select c.id,c.payment_intent_id,c.order_id,c.shop_order_id,c.shop_id,c.status,
                        c.expected_amount_minor,c.collected_amount_minor,c.collection_reference,
-                       c.failure_reason,c.reconciliation_reference,c.collected_at,c.created_at,
+                       c.failure_reason,c.reconciliation_reference,c.collected_at,c.reconciled_at,c.created_at,
                        c.version,so.status shop_order_status,
                        pi.status payment_status
                 from cod_collections c
@@ -60,6 +60,7 @@ public class CodPaymentRepository {
                 rs.getLong("expected_amount_minor"), nullableLong(rs, "collected_amount_minor"),
                 rs.getString("collection_reference"), rs.getString("failure_reason"),
                 rs.getString("reconciliation_reference"), nullableInstant(rs, "collected_at"),
+                nullableInstant(rs, "reconciled_at"),
                 instant(rs, "created_at"), rs.getLong("version"),
                 rs.getString("shop_order_status"), rs.getString("payment_status")),
                 collectionId, shopId).stream().findFirst();
@@ -217,7 +218,7 @@ public class CodPaymentRepository {
             UUID id, UUID paymentId, UUID orderId, UUID shopOrderId, UUID shopId,
             String status, long expectedAmountMinor, Long collectedAmountMinor,
             String collectionReference, String failureReason, String reconciliationReference,
-            Instant collectedAt, Instant createdAt, long version,
+            Instant collectedAt, Instant reconciledAt, Instant createdAt, long version,
             String shopOrderStatus, String paymentStatus) { }
 
     private record CodCollectionRow(

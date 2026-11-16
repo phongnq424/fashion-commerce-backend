@@ -5,6 +5,8 @@ import com.fashioncommerce.fashioncommercebackend.commerce.repository.CommerceRe
 import com.fashioncommerce.fashioncommercebackend.commerce.repository.CommerceRepository.*;
 import com.fashioncommerce.fashioncommercebackend.common.asset.AssetUrlResolver;
 import com.fashioncommerce.fashioncommercebackend.common.exception.ApiException;
+import com.fashioncommerce.fashioncommercebackend.commerce.voucher.VoucherService;
+import com.fashioncommerce.fashioncommercebackend.commerce.voucher.VoucherService.VoucherQuote;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
@@ -20,10 +22,12 @@ public class CommerceService {
     private static final int MAX_DISTINCT_ITEMS = 100;
     private final CommerceRepository commerce;
     private final AssetUrlResolver assetUrls;
+    private final VoucherService vouchers;
 
-    public CommerceService(CommerceRepository commerce, AssetUrlResolver assetUrls) {
+    public CommerceService(CommerceRepository commerce, AssetUrlResolver assetUrls, VoucherService vouchers) {
         this.commerce = commerce;
         this.assetUrls = assetUrls;
+        this.vouchers = vouchers;
     }
 
     @Transactional
@@ -120,12 +124,17 @@ public class CommerceService {
         List<CheckoutIssue> issues = new ArrayList<>();
         for (CartItemRow item : selected) validateCheckoutItem(item, expectedPrices.get(item.variantId()), issues);
 
-        List<CheckoutShopSnapshot> shops = selected.stream()
+        List<CheckoutShopSnapshot> baseShops = selected.stream()
                 .collect(Collectors.groupingBy(CartItemRow::shopId, LinkedHashMap::new, Collectors.toList()))
                 .values().stream().map(this::shopSnapshot).toList();
+        VoucherQuote voucherQuote = issues.isEmpty()
+                ? vouchers.quote(buyerId, baseShops, request.voucherCodes())
+                : new VoucherQuote(baseShops, List.of(), 0);
+        List<CheckoutShopSnapshot> shops = voucherQuote.shops();
         long itemsSubtotal = shops.stream().mapToLong(CheckoutShopSnapshot::itemsSubtotalMinor).sum();
         long shippingFee = shops.stream().mapToLong(CheckoutShopSnapshot::shippingFeeMinor).sum();
-        long grandTotal = Math.addExact(itemsSubtotal, shippingFee);
+        long discountTotal = voucherQuote.discountTotalMinor();
+        long grandTotal = Math.subtractExact(Math.addExact(itemsSubtotal, shippingFee), discountTotal);
         RecipientSnapshot recipient = recipient(address);
 
         UUID snapshotId = null;
@@ -134,10 +143,11 @@ public class CommerceService {
             expiresAt = Instant.now().plus(15, ChronoUnit.MINUTES);
             commerce.expireReadySnapshots(buyerId);
             snapshotId = commerce.createCheckoutSnapshot(buyerId, cart.id(), cart.version(), recipient, shops,
-                    itemsSubtotal, shippingFee, grandTotal, expiresAt);
+                    voucherQuote.applied(), itemsSubtotal, shippingFee, discountTotal, grandTotal, expiresAt);
         }
         return new CheckoutPreviewResponse(snapshotId, issues.isEmpty(), cart.version(), "VND", recipient, shops,
-                itemsSubtotal, shippingFee, 0, grandTotal, List.copyOf(issues), expiresAt);
+                itemsSubtotal, shippingFee, discountTotal, grandTotal, voucherQuote.applied(),
+                List.copyOf(issues), expiresAt);
     }
 
     @Transactional(readOnly = true)
@@ -206,7 +216,7 @@ public class CommerceService {
         long subtotal = snapshots.stream().mapToLong(CheckoutItemSnapshot::lineSubtotalMinor).sum();
         long shippingFee = first.defaultShippingFeeMinor();
         return new CheckoutShopSnapshot(first.shopId(), first.shopName(), first.shopSlug(), subtotal,
-                shippingFee, Math.addExact(subtotal, shippingFee), snapshots);
+                shippingFee, 0, Math.addExact(subtotal, shippingFee), snapshots);
     }
 
     private void validateCheckoutItem(CartItemRow item, Long expectedPrice, List<CheckoutIssue> issues) {

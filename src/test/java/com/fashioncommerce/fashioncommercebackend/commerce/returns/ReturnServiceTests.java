@@ -4,6 +4,7 @@ import com.fashioncommerce.fashioncommercebackend.commerce.returns.ReturnDtos.*;
 import com.fashioncommerce.fashioncommercebackend.commerce.returns.ReturnRepository.*;
 import com.fashioncommerce.fashioncommercebackend.common.exception.ApiException;
 import com.fashioncommerce.fashioncommercebackend.common.notification.NotificationRepository;
+import com.fashioncommerce.fashioncommercebackend.finance.FinancePostingService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import java.time.Instant;
@@ -15,9 +16,12 @@ import static org.mockito.Mockito.*;
 class ReturnServiceTests {
     private final ReturnRepository returns=mock(ReturnRepository.class);
     private final NotificationRepository notifications=mock(NotificationRepository.class);
+    private final FinancePostingService finance=mock(FinancePostingService.class);
     private ReturnService service;
     private final UUID buyer=UUID.randomUUID(),shop=UUID.randomUUID(),order=UUID.randomUUID(),shopOrder=UUID.randomUUID(),item=UUID.randomUUID(),requestId=UUID.randomUUID(),actor=UUID.randomUUID(),payment=UUID.randomUUID();
-    @BeforeEach void setUp(){reset(returns,notifications);service=new ReturnService(returns,notifications);}
+    @BeforeEach void setUp(){reset(returns,notifications,finance);service=new ReturnService(returns,notifications,finance);
+        lenient().when(returns.refund(any(),anyLong(),anyString(),any(),any(),any()))
+            .thenReturn(new RefundResponse(UUID.randomUUID(),"REF-1",100_000,"MANUAL_COD","SUCCEEDED","BANK-1",actor,Instant.now()));}
 
     @Test void createsPartialReturnWithProratedRefund(){
         ReturnableOrder ro=new ReturnableOrder(shopOrder,order,shop,"SO-1","COMPLETED",Instant.now().minusSeconds(3600),buyer,"COD",7,payment,"PAID","COLLECTED");
@@ -54,11 +58,15 @@ class ReturnServiceTests {
 
     @Test void successfulManualCodRefundIsRecordedAndBuyerNotified(){
         ReturnState state=state("RECEIVED","RECONCILED");
+        UUID refundId=UUID.randomUUID();
+        when(returns.refund(any(),anyLong(),anyString(),any(),any(),any()))
+                .thenReturn(new RefundResponse(refundId,"REF-1",100_000,"MANUAL_COD","SUCCEEDED","BANK-1",actor,Instant.now()));
         when(returns.forShopUpdate(shop,requestId)).thenReturn(Optional.of(state));
         when(returns.detailForShop(shop,requestId)).thenReturn(Optional.of(response("RECEIVED",100_000)))
                 .thenReturn(Optional.of(response("REFUNDED",100_000)));
         service.manualCodRefund(actor,shop,requestId,new ManualCodRefundRequest(100_000L,"BANK-1",null,"Done"));
         verify(returns).refund(eq(state),eq(100_000L),eq("BANK-1"),eq(actor),any(),eq("Done"));
+        verify(finance).recordRefund(eq(shop),eq(shopOrder),eq(refundId),eq(100_000L),eq(actor),any());
         verify(notifications).create(eq(buyer),eq("COD_REFUND_COMPLETED"),anyString(),anyString(),anyMap());
     }
 

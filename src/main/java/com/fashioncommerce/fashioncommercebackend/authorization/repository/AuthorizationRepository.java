@@ -25,7 +25,7 @@ public class AuthorizationRepository {
         return jdbc.queryForList("""
                 select r.code from user_platform_roles upr
                 join roles r on r.id = upr.role_id and r.scope = upr.scope
-                where upr.user_id = ? and r.scope = 'PLATFORM' order by r.code
+                where upr.user_id = ? and r.scope = 'PLATFORM' and r.is_active order by r.code
                 """, String.class, userId);
     }
 
@@ -38,7 +38,7 @@ public class AuthorizationRepository {
                   join role_permissions rp on rp.role_id = r.id and rp.scope = r.scope
                   join permissions p on p.id = rp.permission_id and p.scope = rp.scope
                   join features f on f.id = p.feature_id and f.scope = p.scope
-                  where u.id = ? and u.status = 'ACTIVE' and r.scope = 'PLATFORM'
+                  where u.id = ? and u.status = 'ACTIVE' and r.scope = 'PLATFORM' and r.is_active
                     and p.code = ? and f.is_active
                 )
                 """, Boolean.class, userId, permission));

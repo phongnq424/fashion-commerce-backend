@@ -15,14 +15,14 @@ public class AuthenticationSchemaVerifier implements InitializingBean {
 
     @Override public void afterPropertiesSet() {
         Map<String, List<String>> required = Map.ofEntries(
-                Map.entry("users", List.of("id", "email", "phone", "status", "email_verified_at")),
+                Map.entry("users", List.of("id", "email", "phone", "status", "email_verified_at", "version", "status_reason", "status_changed_at")),
                 Map.entry("user_credentials", List.of("user_id", "password_hash", "failed_attempts", "locked_until")),
-                Map.entry("user_sessions", List.of("id", "user_id", "refresh_token_hash", "expires_at", "revoked_at", "last_used_at")),
+                Map.entry("user_sessions", List.of("id", "user_id", "refresh_token_hash", "device_label", "user_agent", "expires_at", "revoked_at", "last_used_at", "revoked_by", "revoked_reason")),
                 Map.entry("revoked_access_tokens", List.of("token_id", "user_id", "expires_at", "revoked_at")),
                 Map.entry("user_verification_tokens", List.of("id", "token_hash", "purpose", "expires_at")),
                 Map.entry("features", List.of("id", "scope", "is_active")),
                 Map.entry("permissions", List.of("id", "feature_id", "scope", "code")),
-                Map.entry("roles", List.of("id", "scope", "code")),
+                Map.entry("roles", List.of("id", "scope", "code", "is_active", "version")),
                 Map.entry("role_permissions", List.of("role_id", "permission_id", "scope")),
                 Map.entry("user_platform_roles", List.of("user_id", "role_id", "scope")),
                 Map.entry("seller_applications", List.of("id", "applicant_user_id", "status", "reviewed_by", "reviewed_at")),
@@ -49,7 +49,7 @@ public class AuthenticationSchemaVerifier implements InitializingBean {
                 Map.entry("cart_items", List.of("id", "cart_id", "variant_id", "quantity", "selected")),
                 Map.entry("wishlists", List.of("id", "user_id", "created_at", "updated_at")),
                 Map.entry("wishlist_items", List.of("wishlist_id", "product_id", "created_at")),
-                Map.entry("checkout_snapshots", List.of("id", "buyer_id", "cart_id", "cart_version", "items_snapshot", "status", "expires_at", "order_id")),
+                Map.entry("checkout_snapshots", List.of("id", "buyer_id", "cart_id", "cart_version", "items_snapshot", "voucher_snapshot", "status", "expires_at", "order_id")),
                 Map.entry("order_idempotency_keys", List.of("buyer_id", "idempotency_key", "request_hash", "order_id", "expires_at")),
                 Map.entry("shop_orders", List.of("id", "shop_id")),
                 Map.entry("orders", List.of("id", "buyer_id", "payment_method", "status")),
@@ -66,6 +66,15 @@ public class AuthenticationSchemaVerifier implements InitializingBean {
                 Map.entry("return_request_events", List.of("id", "return_request_id", "to_status", "occurred_at")),
                 Map.entry("refunds", List.of("id", "return_request_id", "amount_minor", "method", "status")),
                 Map.entry("refund_events", List.of("id", "refund_id", "to_status", "occurred_at")),
+                Map.entry("vouchers", List.of("id", "shop_id", "code", "scope", "version", "used_count")),
+                Map.entry("voucher_redemptions", List.of("id", "voucher_id", "buyer_id", "order_id", "status")),
+                Map.entry("voucher_events", List.of("id", "voucher_id", "event_type", "occurred_at")),
+                Map.entry("shop_finance_settings", List.of("shop_id", "platform_fee_rate_bp", "minimum_payout_minor", "version")),
+                Map.entry("shop_finance_accounts", List.of("shop_id", "available_balance_minor", "pending_payout_minor", "version")),
+                Map.entry("shop_finance_settlements", List.of("id", "shop_id", "shop_order_id", "gross_sales_minor", "platform_fee_minor", "status")),
+                Map.entry("shop_finance_entries", List.of("id", "shop_id", "entry_type", "amount_minor", "balance_after_minor", "reference_id")),
+                Map.entry("shop_payout_requests", List.of("id", "shop_id", "idempotency_key", "amount_minor", "status", "version")),
+                Map.entry("shop_payout_events", List.of("id", "payout_id", "to_status", "occurred_at")),
                 Map.entry("product_reviews", List.of("id", "order_item_id", "buyer_id", "product_id", "shop_id", "rating", "status")),
                 Map.entry("inventory_reservations", List.of("id", "order_item_id", "variant_id", "status")));
         List<String> issues = new ArrayList<>();
@@ -78,7 +87,7 @@ public class AuthenticationSchemaVerifier implements InitializingBean {
             throw new IllegalStateException("Missing flyway_schema_history; use a reviewed test migration environment");
         }
         List<String> applied = jdbc.queryForList("select version from flyway_schema_history where success", String.class);
-        List<String> missing = new ArrayList<>(List.of("1", "1.1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20", "21")); missing.removeAll(applied);
+        List<String> missing = new ArrayList<>(List.of("1", "1.1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20", "21", "22", "23", "24")); missing.removeAll(applied);
         if (!missing.isEmpty()) throw new IllegalStateException("Missing successful Flyway migrations: " + missing);
         if (jdbc.queryForObject("select count(*) from flyway_schema_history where not success", Integer.class) != 0) {
             throw new IllegalStateException("Failed entries in flyway_schema_history require review");
@@ -97,7 +106,13 @@ public class AuthenticationSchemaVerifier implements InitializingBean {
                 "fk_revoked_access_tokens_user", "fk_shops_application_id", "ck_user_platform_roles_rule_1",
                 "ck_shop_member_roles_rule_1", "ck_products_version", "ck_checkout_snapshots_totals",
                 "ck_checkout_snapshots_consumed", "ck_order_idempotency_hash",
-                "ck_cod_collections_status", "ck_cod_collections_state"));
+                "ck_cod_collections_status", "ck_cod_collections_state", "ck_users_version",
+                "ck_users_status_metadata", "ck_roles_version", "ck_user_sessions_revocation",
+                "fk_users_status_changed_by", "fk_user_sessions_revoked_by",
+                "ck_shop_finance_settlements_state", "ck_shop_payout_requests_status",
+                "ck_shop_payout_requests_state", "uq_shop_finance_entries_event",
+                "uq_shop_payout_requests_idempotency", "uq_shop_payout_requests_reference",
+                "fk_shop_finance_settlements_order", "fk_shop_payout_requests_shop"));
         requiredConstraints.removeAll(constraints);
         if (!requiredConstraints.isEmpty()) throw new IllegalStateException("Missing validated authentication constraints: " + requiredConstraints);
         if (!Boolean.TRUE.equals(jdbc.queryForObject("select exists(select 1 from roles where code='CUSTOMER' and scope='PLATFORM')", Boolean.class))) {
