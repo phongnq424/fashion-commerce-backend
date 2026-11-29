@@ -32,6 +32,22 @@ public class ReviewService {
                 hasMore ? rows.subList(0, limit) : rows, limit, offset, hasMore);
     }
 
+    @Transactional(readOnly = true)
+    public ShopReviewsResponse shopReviews(UUID shopId, Integer rating, int limit, int offset) {
+        validatePage(limit, offset);
+        if (rating != null && (rating < 1 || rating > 5)) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "REVIEW_RATING_FILTER_INVALID",
+                    "Rating must be between 1 and 5");
+        }
+        if (!reviews.publicShopExists(shopId)) {
+            throw new ApiException(HttpStatus.NOT_FOUND, "SHOP_NOT_FOUND", "Shop not found");
+        }
+        List<ReviewResponse> rows = reviews.publicShopReviews(shopId, rating, limit + 1, offset);
+        boolean hasMore = rows.size() > limit;
+        return new ShopReviewsResponse(shopId, reviews.shopSummary(shopId),
+                hasMore ? rows.subList(0, limit) : rows, rating, limit, offset, hasMore);
+    }
+
     @Transactional
     @PreAuthorize("@platformAuthorization.hasOwnPermission(authentication, 'review.create_own', #buyerId)")
     public ReviewResponse create(UUID buyerId, UUID orderItemId, ReviewRequest request) {

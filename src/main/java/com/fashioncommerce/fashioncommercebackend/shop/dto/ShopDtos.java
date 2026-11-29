@@ -80,6 +80,20 @@ public final class ShopDtos {
             String status, Instant activatedAt, Instant suspendedAt,
             Instant createdAt, Instant updatedAt) { }
 
+    /** Shop entry enriched with the current member's effective access. */
+    public record MyShopSummaryResponse(
+            UUID id, UUID ownerUserId, String name, String slug, String logoKey, String logoUrl,
+            String status, Instant activatedAt, Instant suspendedAt,
+            Instant createdAt, Instant updatedAt,
+            List<String> myRoles, List<String> myPermissions) { }
+
+    /** Public storefront data. Contact and pickup details are intentionally not exposed. */
+    public record PublicShopResponse(
+            UUID id, String name, String slug, String description,
+            String logoKey, String logoUrl, String bannerKey, String bannerUrl,
+            Instant joinedAt, long productCount, long saleProductCount, long soldCount,
+            long reviewCount, double averageRating) { }
+
     public record SettingsResponse(
             UUID shopId,
             short handlingDays,

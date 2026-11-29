@@ -69,6 +69,31 @@ class ReviewServiceTests {
                 anyString(), anyString(), anyMap());
     }
 
+    @Test
+    void publicShopReviewsArePagedAndCanBeFilteredByRating() {
+        ReviewResponse first = response(null);
+        ReviewResponse overflow = response(null);
+        ReviewSummaryResponse summary = new ReviewSummaryResponse(7, 4.4);
+        when(reviews.publicShopExists(shopId)).thenReturn(true);
+        when(reviews.publicShopReviews(shopId, 5, 2, 0)).thenReturn(List.of(first, overflow));
+        when(reviews.shopSummary(shopId)).thenReturn(summary);
+
+        ShopReviewsResponse result = service.shopReviews(shopId, 5, 1, 0);
+
+        assertThat(result.items()).containsExactly(first);
+        assertThat(result.summary()).isSameAs(summary);
+        assertThat(result.hasMore()).isTrue();
+        assertThat(result.rating()).isEqualTo(5);
+    }
+
+    @Test
+    void publicShopReviewsRejectInvalidRatingBeforeQueryingTheShop() {
+        assertThatThrownBy(() -> service.shopReviews(shopId, 6, 20, 0))
+                .isInstanceOfSatisfying(ApiException.class,
+                        ex -> assertThat(ex.getCode()).isEqualTo("REVIEW_RATING_FILTER_INVALID"));
+        verifyNoInteractions(reviews);
+    }
+
     private ReviewResponse response(String reply) {
         return new ReviewResponse(reviewId, itemId, productId, shopId, 5, "Great", "Good quality",
                 List.of("image/key"), "Buyer", reply, reply == null ? null : Instant.now(),

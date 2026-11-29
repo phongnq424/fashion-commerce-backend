@@ -148,12 +148,13 @@ public final class ProductDtos {
                                 int sortOrder, boolean primary) { }
 
     public record ProductResponse(
-            UUID id, UUID shopId, UUID categoryId, UUID brandId, String sellerProductCode,
+            UUID id, UUID shopId, String shopName, String shopSlug,
+            UUID categoryId, UUID brandId, String sellerProductCode,
             String name, String slug, String description, String material, String fitType,
             String targetGender, String careInstructions, Map<String, Object> sizeChart,
             long version, String status, Instant publishedAt, List<OptionResponse> options,
             List<VariantResponse> variants, List<ImageResponse> images,
-            Instant createdAt, Instant updatedAt) { }
+            long soldCount, Instant createdAt, Instant updatedAt) { }
 
     public record ShopProductSummaryResponse(
             UUID id, UUID shopId, String sellerProductCode, String name, String slug,
@@ -166,24 +167,25 @@ public final class ProductDtos {
             long priceMinor, Long compareAtPriceMinor, int availableQuantity) { }
 
     public record PublicProductResponse(
-            UUID id, UUID shopId, UUID categoryId, UUID brandId, String name, String slug,
+            UUID id, UUID shopId, String shopName, String shopSlug,
+            UUID categoryId, UUID brandId, String name, String slug,
             String description, String material, String fitType, String targetGender,
             String careInstructions, Map<String, Object> sizeChart, Instant publishedAt,
             List<OptionResponse> options, List<PublicVariantResponse> variants,
-            List<ImageResponse> images) { }
+            List<ImageResponse> images, long soldCount) { }
 
     public record PublicProductSummaryResponse(
             UUID id, UUID shopId, String shopName, String shopSlug,
             UUID categoryId, UUID brandId, String name, String slug, String targetGender,
             String primaryImageKey, String primaryImageUrl, long minPriceMinor, long maxPriceMinor,
             Long compareAtPriceMinor, int variantCount, long availableQuantity,
-            Instant publishedAt) { }
+            Instant publishedAt, long soldCount) { }
 
     public enum ProductSort { NEWEST, PRICE_ASC, PRICE_DESC, NAME_ASC }
     public record PublicProductQuery(
-            String query, UUID categoryId, UUID brandId, Gender gender,
+            String query, UUID shopId, UUID categoryId, UUID brandId, Gender gender,
             Long minPriceMinor, Long maxPriceMinor, boolean inStock,
-            ProductSort sort, String cursor, int limit) { }
+            boolean onSale, ProductSort sort, String cursor, int limit) { }
 
     public record CategoryResponse(UUID id, UUID parentId, String name, String slug, String description) { }
     public record BrandResponse(UUID id, String name, String slug, String logoKey, String logoUrl) { }

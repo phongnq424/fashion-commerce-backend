@@ -28,4 +28,8 @@ public final class ReviewDtos {
     public record ProductReviewsResponse(
             ReviewSummaryResponse summary, List<ReviewResponse> items,
             int limit, int offset, boolean hasMore) { }
+
+    public record ShopReviewsResponse(
+            UUID shopId, ReviewSummaryResponse summary, List<ReviewResponse> items,
+            Integer rating, int limit, int offset, boolean hasMore) { }
 }

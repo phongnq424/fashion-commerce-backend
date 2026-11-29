@@ -215,8 +215,8 @@ class FashionCommerceBackendApplicationTests {
         assertThat(products.update(productId, update)).isFalse();
         assertThat(products.publish(productId, 1L)).isTrue();
 
-        var filter = new ProductRepository.CatalogFilter("Updated Shirt", categoryId, null, null,
-                null, null, false, ProductSort.NEWEST);
+        var filter = new ProductRepository.CatalogFilter("Updated Shirt", null, categoryId, null, null,
+                null, null, false, false, ProductSort.NEWEST);
         assertThat(products.activeProducts(filter, null, 2)).extracting(entry -> entry.product().id())
                 .contains(productId);
     }

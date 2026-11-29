@@ -21,10 +21,15 @@ public class ShopController {
     }
 
     @GetMapping("/mine")
-    public SliceResponse<ShopSummaryResponse> mine(Authentication identity,
+    public SliceResponse<MyShopSummaryResponse> mine(Authentication identity,
                                             @RequestParam(defaultValue = "20") int limit,
                                             @RequestParam(defaultValue = "0") int offset) {
         return service.mine(CurrentIdentity.userId(identity).orElseThrow(), limit, offset);
+    }
+
+    @GetMapping("/{shopRef}/public")
+    public PublicShopResponse publicShop(@PathVariable String shopRef) {
+        return service.publicShop(shopRef);
     }
 
     @GetMapping("/{shopId}")

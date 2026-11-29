@@ -370,7 +370,8 @@ interface OnboardingSummaryResponse {
 
 | Method | Endpoint | Request | Response |
 |---|---|---|---|
-| GET | `/shops/mine?limit=20&offset=0` | - | `200 SliceResponse<ShopSummaryResponse>` |
+| GET | `/shops/mine?limit=20&offset=0` | - | `200 SliceResponse<MyShopSummaryResponse>` |
+| GET | `/shops/{shopId-or-slug}/public` | - | `200 PublicShopResponse` (Public) |
 | GET | `/shops/{shopId}` | - | `200 ShopResponse` |
 | PATCH | `/shops/{shopId}` | `UpdateShopRequest` | `200 ShopResponse` |
 | DELETE | `/shops/{shopId}` | - | `204` |
@@ -432,6 +433,19 @@ interface ShopSummaryResponse {
   logoKey: string | null; logoUrl: string | null;
   status: string; activatedAt: string | null; suspendedAt: string | null;
   createdAt: string; updatedAt: string;
+}
+
+interface MyShopSummaryResponse extends ShopSummaryResponse {
+  myRoles: string[];
+  myPermissions: string[];
+}
+
+interface PublicShopResponse {
+  id: string; name: string; slug: string; description: string | null;
+  logoKey: string | null; logoUrl: string | null;
+  bannerKey: string | null; bannerUrl: string | null;
+  joinedAt: string; productCount: number; saleProductCount: number; soldCount: number;
+  reviewCount: number; averageRating: number;
 }
 
 interface SettingsResponse {
@@ -516,12 +530,14 @@ Public search query:
 ```text
 GET /products
   ?q=shirt
+  &shopId=<uuid>
   &categoryId=<uuid>
   &brandId=<uuid>
   &gender=UNISEX
   &minPriceMinor=100000
   &maxPriceMinor=500000
   &inStock=true
+  &onSale=true
   &sort=PRICE_ASC
   &cursor=<opaque cursor>
   &limit=20
@@ -564,11 +580,13 @@ interface PublicVariantResponse {
 }
 
 interface PublicProductResponse {
-  id: string; shopId: string; categoryId: string; brandId: string | null;
+  id: string; shopId: string; shopName: string; shopSlug: string;
+  categoryId: string; brandId: string | null;
   name: string; slug: string; description: string; material: string | null;
   fitType: string | null; targetGender: string; careInstructions: string | null;
   sizeChart: Record<string, unknown> | null; publishedAt: string;
   options: OptionResponse[]; variants: PublicVariantResponse[]; images: ImageResponse[];
+  soldCount: number;
 }
 
 interface PublicProductSummaryResponse {
@@ -577,7 +595,7 @@ interface PublicProductSummaryResponse {
   primaryImageKey: string | null; primaryImageUrl: string | null;
   minPriceMinor: number; maxPriceMinor: number;
   compareAtPriceMinor: number | null; variantCount: number; availableQuantity: number;
-  publishedAt: string;
+  publishedAt: string; soldCount: number;
 }
 ```
 
@@ -1143,6 +1161,7 @@ Lỗi chính: `404 COD_COLLECTION_NOT_FOUND`, `409 COD_ORDER_NOT_DELIVERED`,
 | Method | Endpoint | Request | Response |
 |---|---|---|---|
 | GET | `/products/{productId}/reviews?limit=20&offset=0` | - | `200 ProductReviewsResponse` (Public) |
+| GET | `/shops/{shopId}/reviews?rating=&limit=20&offset=0` | - | `200 ShopReviewsResponse` (Public) |
 | POST | `/order-items/{orderItemId}/review` | `ReviewRequest` | `201 ReviewResponse` |
 | PUT | `/reviews/{reviewId}` | `ReviewRequest` | `200 ReviewResponse` |
 | PUT | `/shops/{shopId}/reviews/{reviewId}/reply` | `SellerReplyRequest` | `200 ReviewResponse` |
@@ -1178,6 +1197,16 @@ interface ReviewResponse {
 interface ProductReviewsResponse {
   summary: { count: number; averageRating: number };
   items: ReviewResponse[];
+  limit: number;
+  offset: number;
+  hasMore: boolean;
+}
+
+interface ShopReviewsResponse {
+  shopId: string;
+  summary: { count: number; averageRating: number };
+  items: ReviewResponse[];
+  rating: 1 | 2 | 3 | 4 | 5 | null;
   limit: number;
   offset: number;
   hasMore: boolean;
@@ -1444,6 +1473,7 @@ Admin dùng permission `platform.finance.manage`:
 | POST | `/admin/finance/payouts/{payoutId}/approve` | `REQUESTED -> APPROVED` |
 | POST | `/admin/finance/payouts/{payoutId}/reject` | `REQUESTED/APPROVED -> REJECTED`, trả tiền đang giữ |
 | POST | `/admin/finance/payouts/{payoutId}/paid` | `APPROVED -> PAID`, mã thanh toán là duy nhất |
+| GET | `/admin/finance/shops/{shopId}/settings` | Đọc phí, mức payout tối thiểu và `version` hiện tại |
 | PUT | `/admin/finance/shops/{shopId}/settings` | `{ platformFeeRateBp, minimumPayoutMinor, expectedVersion }` |
 
 Doanh thu shop chỉ vào ledger sau khi COD `RECONCILED`. Ledger types là `SALE_CREDIT`, `PLATFORM_FEE`,

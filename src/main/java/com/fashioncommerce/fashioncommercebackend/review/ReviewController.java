@@ -25,6 +25,14 @@ public class ReviewController {
         return service.productReviews(productId, limit, offset);
     }
 
+    @GetMapping("/shops/{shopId}/reviews")
+    public ShopReviewsResponse shopReviews(
+            @PathVariable UUID shopId, @RequestParam(required = false) Integer rating,
+            @RequestParam(defaultValue = "20") int limit,
+            @RequestParam(defaultValue = "0") int offset) {
+        return service.shopReviews(shopId, rating, limit, offset);
+    }
+
     @PostMapping("/order-items/{orderItemId}/review")
     @ResponseStatus(HttpStatus.CREATED)
     public ReviewResponse create(Authentication identity, @PathVariable UUID orderItemId,

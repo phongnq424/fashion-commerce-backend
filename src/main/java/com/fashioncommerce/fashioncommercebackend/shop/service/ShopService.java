@@ -39,9 +39,16 @@ public class ShopService {
     }
 
     @Transactional(readOnly = true)
-    public SliceResponse<ShopSummaryResponse> mine(UUID userId, int limit, int offset) {
+    public SliceResponse<MyShopSummaryResponse> mine(UUID userId, int limit, int offset) {
         validatePage(limit, offset);
         return slice(shops.findForUser(userId, limit + 1, offset), limit, offset);
+    }
+
+    @Transactional(readOnly = true)
+    public PublicShopResponse publicShop(String shopRef) {
+        String normalized = shopRef == null ? "" : shopRef.strip().toLowerCase(Locale.ROOT);
+        if (normalized.isEmpty() || normalized.length() > 180) throw shopNotFound();
+        return shops.findPublic(normalized).orElseThrow(ShopService::shopNotFound);
     }
 
     @Transactional(readOnly = true)

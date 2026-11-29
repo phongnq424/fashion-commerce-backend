@@ -243,15 +243,16 @@ seller có thể publish để chuyển trực tiếp sang `ACTIVE`. `HIDDEN` v�
 Các request thay đổi metadata product, SKU, ảnh hoặc trạng thái publish phải gửi `expectedVersion`. API trả `409 PRODUCT_VERSION_CONFLICT`
 nếu product đã bị request khác thay đổi. Inventory dùng version và row lock riêng nên không làm tăng product version.
 
-`GET /api/v1/products` dùng cursor opaque thay cho offset. API hỗ trợ `q`, `categoryId`, `brandId`, `gender`,
-`minPriceMinor`, `maxPriceMinor`, `inStock`, `sort`, `cursor` và `limit`. Sort hiện có là `NEWEST`, `PRICE_ASC`,
+`GET /api/v1/products` dùng cursor opaque thay cho offset. API hỗ trợ `q`, `shopId`, `categoryId`, `brandId`, `gender`,
+`minPriceMinor`, `maxPriceMinor`, `inStock`, `onSale`, `sort`, `cursor` và `limit`. Response có `soldCount` và thông tin shop. Sort hiện có là `NEWEST`, `PRICE_ASC`,
 `PRICE_DESC` và `NAME_ASC`; response trả `nextCursor` khi còn trang tiếp theo.
 
 ### Shop và nhân viên
 
 | Method | Endpoint | Mô tả |
 |---|---|---|
-| `GET` | `/api/v1/shops/mine` | Danh sách shop đang tham gia |
+| `GET` | `/api/v1/shops/mine` | Danh sách shop đang tham gia, kèm `myRoles` và `myPermissions` |
+| `GET` | `/api/v1/shops/{shopId-or-slug}/public` | Thông tin, thống kê và điểm đánh giá shop công khai |
 | `GET/PATCH/DELETE` | `/api/v1/shops/{shopId}` | Xem, cập nhật hoặc đóng shop |
 | `GET/PUT` | `/api/v1/shops/{shopId}/settings` | Xem hoặc cập nhật cài đặt shop |
 | `GET` | `/api/v1/shops/{shopId}/members` | Danh sách thành viên |
@@ -375,6 +376,7 @@ checkout. Hủy đơn hoặc đơn shop sẽ release redemption và trả lại 
 | `POST` | `/api/v1/admin/finance/payouts/{payoutId}/approve` | Duyệt payout |
 | `POST` | `/api/v1/admin/finance/payouts/{payoutId}/reject` | Từ chối và giải phóng tiền đang giữ |
 | `POST` | `/api/v1/admin/finance/payouts/{payoutId}/paid` | Xác nhận đã chi bằng mã tham chiếu duy nhất |
+| `GET` | `/api/v1/admin/finance/shops/{shopId}/settings` | Đọc cấu hình phí và version hiện tại |
 | `PUT` | `/api/v1/admin/finance/shops/{shopId}/settings` | Cấu hình phí sàn và mức payout tối thiểu |
 
 Doanh thu chỉ được ghi nhận khi COD đã `RECONCILED`; mức phí được snapshot theo từng đơn và không bị tính lại
@@ -387,6 +389,7 @@ số dư khả dụng. Ledger, settlement và lịch sử payout không có API 
 | Method | Endpoint | Mô tả |
 |---|---|---|
 | `GET` | `/api/v1/products/{productId}/reviews` | Danh sách công khai, số lượng và điểm trung bình |
+| `GET` | `/api/v1/shops/{shopId}/reviews` | Đánh giá toàn shop, phân trang và lọc theo số sao |
 | `POST` | `/api/v1/order-items/{orderItemId}/review` | Buyer đánh giá một dòng hàng đã giao, mỗi dòng một lần |
 | `PUT` | `/api/v1/reviews/{reviewId}` | Buyer cập nhật đánh giá của chính mình |
 | `PUT` | `/api/v1/shops/{shopId}/reviews/{reviewId}/reply` | Shop phản hồi đánh giá và thông báo buyer |

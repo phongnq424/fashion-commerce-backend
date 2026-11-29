@@ -45,10 +45,59 @@ public class ShopRepository {
                 .stream().findFirst();
     }
 
-    public List<ShopSummaryResponse> findForUser(UUID userId, int limitPlusOne, int offset) {
-        return jdbc.query("select " + SHOP_SUMMARY_COLUMNS + " from shops s join shop_members sm on sm.shop_id = s.id " +
-                        "where sm.user_id = ? and sm.status = 'ACTIVE' order by s.created_at desc limit ? offset ?",
-                this::mapShopSummary, userId, limitPlusOne, offset);
+    public List<MyShopSummaryResponse> findForUser(UUID userId, int limitPlusOne, int offset) {
+        return jdbc.query("""
+                select s.id,s.owner_user_id,s.name,s.slug,s.logo_key,s.status,
+                       s.activated_at,s.suspended_at,s.created_at,s.updated_at,
+                       coalesce(array_agg(distinct r.code order by r.code)
+                           filter (where r.code is not null),array[]::varchar[]) my_roles,
+                       coalesce(array_agg(distinct p.code order by p.code)
+                           filter (where p.code is not null and f.id is not null),array[]::varchar[]) my_permissions
+                from shops s
+                join shop_members sm on sm.shop_id=s.id and sm.user_id=? and sm.status='ACTIVE'
+                left join shop_member_roles smr on smr.member_id=sm.id
+                left join roles r on r.id=smr.role_id and r.scope=smr.scope and r.scope='SHOP' and r.is_active
+                left join role_permissions rp on rp.role_id=r.id and rp.scope=r.scope
+                left join permissions p on p.id=rp.permission_id and p.scope=rp.scope
+                left join features f on f.id=p.feature_id and f.scope=p.scope and f.is_active
+                group by s.id,s.owner_user_id,s.name,s.slug,s.logo_key,s.status,
+                         s.activated_at,s.suspended_at,s.created_at,s.updated_at
+                order by s.created_at desc limit ? offset ?
+                """, this::mapMyShopSummary, userId, limitPlusOne, offset);
+    }
+
+    public Optional<PublicShopResponse> findPublic(String shopRef) {
+        return jdbc.query("""
+                select s.id,s.name,s.slug,s.description,s.logo_key,s.banner_key,
+                       coalesce(s.activated_at,s.created_at) joined_at,
+                       coalesce(products.product_count,0) product_count,
+                       coalesce(products.sale_product_count,0) sale_product_count,
+                       coalesce(sales.sold_count,0) sold_count,
+                       coalesce(reviews.review_count,0) review_count,
+                       coalesce(reviews.average_rating,0) average_rating
+                from shops s
+                left join lateral (
+                    select count(*) product_count,
+                           count(*) filter (where exists (
+                               select 1 from product_variants v
+                               where v.product_id=pr.id and v.status='ACTIVE'
+                                 and v.compare_at_price_minor>v.price_minor)) sale_product_count
+                    from products pr where pr.shop_id=s.id and pr.status='ACTIVE'
+                      and exists(select 1 from product_variants av
+                          join inventory_balances ib on ib.variant_id=av.id
+                          where av.product_id=pr.id and av.status='ACTIVE')
+                ) products on true
+                left join lateral (
+                    select coalesce(sum(oi.quantity),0) sold_count
+                    from order_items oi join shop_orders so on so.id=oi.shop_order_id
+                    where oi.shop_id=s.id and so.status in ('DELIVERED','COMPLETED')
+                ) sales on true
+                left join lateral (
+                    select count(*) review_count,avg(rating) average_rating
+                    from product_reviews r where r.shop_id=s.id and r.status='PUBLISHED'
+                ) reviews on true
+                where s.status='ACTIVE' and (s.slug=? or s.id::text=?)
+                """, this::mapPublicShop, shopRef, shopRef).stream().findFirst();
     }
 
     public List<ShopSummaryResponse> findAll(String status, int limitPlusOne, int offset) {
@@ -371,6 +420,25 @@ public class ShopRepository {
                 rs.getString("status"),
                 instant(rs, "activated_at"), instant(rs, "suspended_at"),
                 instant(rs, "created_at"), instant(rs, "updated_at"));
+    }
+
+    private MyShopSummaryResponse mapMyShopSummary(ResultSet rs, int row) throws SQLException {
+        String logoKey = rs.getString("logo_key");
+        return new MyShopSummaryResponse(rs.getObject("id", UUID.class), rs.getObject("owner_user_id", UUID.class),
+                rs.getString("name"), rs.getString("slug"), logoKey, assetUrls.publicUrl(logoKey),
+                rs.getString("status"), instant(rs, "activated_at"), instant(rs, "suspended_at"),
+                instant(rs, "created_at"), instant(rs, "updated_at"),
+                stringArray(rs, "my_roles"), stringArray(rs, "my_permissions"));
+    }
+
+    private PublicShopResponse mapPublicShop(ResultSet rs, int row) throws SQLException {
+        String logoKey = rs.getString("logo_key");
+        String bannerKey = rs.getString("banner_key");
+        return new PublicShopResponse(rs.getObject("id", UUID.class), rs.getString("name"), rs.getString("slug"),
+                rs.getString("description"), logoKey, assetUrls.publicUrl(logoKey), bannerKey,
+                assetUrls.publicUrl(bannerKey), instant(rs, "joined_at"), rs.getLong("product_count"),
+                rs.getLong("sale_product_count"), rs.getLong("sold_count"), rs.getLong("review_count"),
+                rs.getDouble("average_rating"));
     }
 
     private MemberRow mapMemberRow(ResultSet rs, int row) throws SQLException {

@@ -67,6 +67,25 @@ class ShopServiceTests {
                         ex -> assertThat(ex.getCode()).isEqualTo("SHOP_OWNER_CANNOT_LEAVE"));
     }
 
+    @Test void publicStorefrontCanBeResolvedBySlugWithoutExposingPrivateShopData() {
+        UUID shopId = UUID.randomUUID();
+        Instant joinedAt = Instant.now(clock);
+        PublicShopResponse response = new PublicShopResponse(shopId, "My Shop", "my-shop", "Description",
+                null, null, null, null, joinedAt, 12, 3, 42, 8, 4.5);
+        when(shops.findPublic("my-shop")).thenReturn(Optional.of(response));
+
+        assertThat(service.publicShop("  MY-SHOP ")).isSameAs(response);
+        verify(shops).findPublic("my-shop");
+    }
+
+    @Test void unknownPublicStorefrontUsesStableNotFoundCode() {
+        when(shops.findPublic("missing-shop")).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.publicShop("missing-shop"))
+                .isInstanceOfSatisfying(ApiException.class,
+                        ex -> assertThat(ex.getCode()).isEqualTo("SHOP_NOT_FOUND"));
+    }
+
     private ShopResponse shop(UUID shopId, UUID ownerId) {
         Instant now = Instant.now(clock);
         return new ShopResponse(shopId, ownerId, UUID.randomUUID(), "My Shop", "my-shop", null,

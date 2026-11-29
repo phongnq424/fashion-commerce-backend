@@ -79,8 +79,9 @@ public class ProductService {
         validateCatalogQuery(query);
         ProductSort sort = query.sort() == null ? ProductSort.NEWEST : query.sort();
         CatalogCursor cursor = decodeCursor(query.cursor(), sort);
-        CatalogFilter filter = new CatalogFilter(trimToNull(query.query()), query.categoryId(), query.brandId(),
-                query.gender(), query.minPriceMinor(), query.maxPriceMinor(), query.inStock(), sort);
+        CatalogFilter filter = new CatalogFilter(trimToNull(query.query()), query.shopId(), query.categoryId(),
+                query.brandId(), query.gender(), query.minPriceMinor(), query.maxPriceMinor(),
+                query.inStock(), query.onSale(), sort);
         List<CatalogEntry> rows = products.activeProducts(filter, cursor, query.limit() + 1);
         boolean more = rows.size() > query.limit();
         List<CatalogEntry> page = more ? rows.subList(0, query.limit()) : rows;

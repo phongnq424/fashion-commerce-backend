@@ -19,7 +19,8 @@ public class ProductRepository {
     private static final String PRODUCT_COLUMNS = """
             p.id, p.shop_id, p.category_id, p.brand_id, p.seller_product_code, p.name, p.slug,
             p.description, p.material, p.fit_type, p.target_gender, p.care_instructions,
-            p.size_chart, p.version, p.status, p.published_at, p.created_at, p.updated_at, s.owner_user_id
+            p.size_chart, p.version, p.status, p.published_at, p.created_at, p.updated_at,
+            s.owner_user_id, s.name shop_name, s.slug shop_slug
             """;
 
     private final JdbcTemplate jdbc;
@@ -173,10 +174,14 @@ public class ProductRepository {
 
     public ProductResponse response(ProductRow row) {
         UUID productId = row.id();
-        return new ProductResponse(row.id(), row.shopId(), row.categoryId(), row.brandId(), row.sellerProductCode(),
+        List<OptionResponse> optionList = options(productId);
+        VariantBundle variantBundle = variants(productId);
+        List<ImageResponse> imageList = images(productId);
+        return new ProductResponse(row.id(), row.shopId(), row.shopName(), row.shopSlug(),
+                row.categoryId(), row.brandId(), row.sellerProductCode(),
                 row.name(), row.slug(), row.description(), row.material(), row.fitType(), row.targetGender(),
-                row.careInstructions(), row.sizeChart(), row.version(), row.status(), row.publishedAt(), options(productId),
-                variants(productId), images(productId), row.createdAt(), row.updatedAt());
+                row.careInstructions(), row.sizeChart(), row.version(), row.status(), row.publishedAt(), optionList,
+                variantBundle.items(), imageList, variantBundle.soldCount(), row.createdAt(), row.updatedAt());
     }
 
     public Optional<PublicProductResponse> publicProduct(UUID productId) {
@@ -184,8 +189,7 @@ public class ProductRepository {
                 where p.id=? and p.status='ACTIVE' and s.status='ACTIVE'
                   and exists(select 1 from product_variants v join inventory_balances b on b.variant_id=v.id
                              where v.product_id=p.id and v.status='ACTIVE')
-                """, productId)
-                .map(row -> publicResponse(response(row)));
+                """, productId).map(row -> publicResponse(response(row)));
     }
 
     public List<ShopProductSummaryResponse> shopProducts(UUID shopId, int limitPlusOne, int offset) {
@@ -228,12 +232,14 @@ public class ProductRepository {
             where.append(" and to_tsvector('simple',coalesce(p.name,'') || ' ' || coalesce(p.description,'')) @@ websearch_to_tsquery('simple',?)");
             args.add(filter.query());
         }
+        if (filter.shopId() != null) { where.append(" and p.shop_id=?"); args.add(filter.shopId()); }
         if (filter.categoryId() != null) { where.append(" and p.category_id=?"); args.add(filter.categoryId()); }
         if (filter.brandId() != null) { where.append(" and p.brand_id=?"); args.add(filter.brandId()); }
         if (filter.gender() != null) { where.append(" and p.target_gender=?"); args.add(filter.gender().name()); }
         if (filter.minPriceMinor() != null) { where.append(" and v.price_minor>=?"); args.add(filter.minPriceMinor()); }
         if (filter.maxPriceMinor() != null) { where.append(" and v.price_minor<=?"); args.add(filter.maxPriceMinor()); }
         if (filter.inStock()) where.append(" and b.quantity_on_hand>b.quantity_reserved");
+        if (filter.onSale()) where.append(" and v.compare_at_price_minor>v.price_minor");
 
         StringBuilder sql = new StringBuilder("""
                 with catalog as (
@@ -252,13 +258,16 @@ public class ProductRepository {
         }).append(" limit ?) select c.id,c.published_at,c.sort_name,c.min_price,p.shop_id,s.name shop_name,")
                 .append("s.slug shop_slug,p.category_id,p.brand_id,p.name,p.slug,p.target_gender,")
                 .append("image.storage_key primary_image_key,stats.summary_min_price,stats.max_price,")
-                .append("stats.compare_at_price,stats.variant_count,stats.available_quantity ")
+                .append("stats.compare_at_price,stats.variant_count,stats.available_quantity,sales.sold_count ")
                 .append("from page c join products p on p.id=c.id join shops s on s.id=p.shop_id ")
                 .append("join lateral (select min(v.price_minor) summary_min_price,max(v.price_minor) max_price,")
                 .append("min(v.compare_at_price_minor) compare_at_price,count(*) variant_count,")
                 .append("coalesce(sum(greatest(b.quantity_on_hand-b.quantity_reserved,0)),0) available_quantity ")
                 .append("from product_variants v join inventory_balances b on b.variant_id=v.id ")
                 .append("where v.product_id=p.id and v.status='ACTIVE') stats on true ")
+                .append("left join lateral (select coalesce(sum(oi.quantity),0) sold_count ")
+                .append("from order_items oi join shop_orders so on so.id=oi.shop_order_id ")
+                .append("where oi.product_id=p.id and so.status in ('DELIVERED','COMPLETED')) sales on true ")
                 .append("left join lateral (select i.storage_key from product_images i ")
                 .append("where i.product_id=p.id and (i.variant_id is null or exists(")
                 .append("select 1 from product_variants av where av.id=i.variant_id and av.status='ACTIVE')) ")
@@ -280,7 +289,7 @@ public class ProductRepository {
                     rs.getLong("summary_min_price"),
                     rs.getLong("max_price"), nullableLong(rs, "compare_at_price"),
                     rs.getInt("variant_count"), rs.getLong("available_quantity"),
-                    instant(rs, "published_at"));
+                    instant(rs, "published_at"), rs.getLong("sold_count"));
             return new CatalogEntry(summary, summary.publishedAt(), rs.getLong("min_price"),
                     rs.getString("sort_name"), id);
         }, args.toArray());
@@ -603,11 +612,14 @@ public class ProductRepository {
                 header.displayName(), header.sortOrder(), List.copyOf(values.get(header.id())))).toList();
     }
 
-    private List<VariantResponse> variants(UUID productId) {
+    private VariantBundle variants(UUID productId) {
         List<VariantJoinRow> rows = jdbc.query("""
                 select v.id,v.seller_sku,v.barcode,v.price_minor,v.compare_at_price_minor,v.weight_grams,
                        v.length_mm,v.width_mm,v.height_mm,v.status,b.quantity_on_hand,b.quantity_reserved,b.reorder_point,
-                       o.option_type selection_type,ov.code selection_code
+                       o.option_type selection_type,ov.code selection_code,
+                       coalesce((select sum(oi.quantity) from order_items oi
+                           join shop_orders so on so.id=oi.shop_order_id
+                           where oi.product_id=v.product_id and so.status in ('DELIVERED','COMPLETED')),0) sold_count
                 from product_variants v join inventory_balances b on b.variant_id=v.id
                 left join variant_option_values x on x.variant_id=v.id
                 left join product_options o on o.id=x.option_id
@@ -619,7 +631,7 @@ public class ProductRepository {
                 rs.getInt("weight_grams"), nullableInt(rs, "length_mm"), nullableInt(rs, "width_mm"),
                 nullableInt(rs, "height_mm"), rs.getString("status"), rs.getInt("quantity_on_hand"),
                 rs.getInt("quantity_reserved"), rs.getInt("reorder_point"),
-                rs.getString("selection_type"), rs.getString("selection_code")), productId);
+                rs.getString("selection_type"), rs.getString("selection_code"), rs.getLong("sold_count")), productId);
 
         Map<UUID, VariantHeader> headers = new LinkedHashMap<>();
         Map<UUID, Map<String, String>> selections = new LinkedHashMap<>();
@@ -631,7 +643,7 @@ public class ProductRepository {
             selections.computeIfAbsent(row.id(), ignored -> new LinkedHashMap<>());
             if (row.selectionType() != null) selections.get(row.id()).put(row.selectionType(), row.selectionCode());
         }
-        return headers.values().stream().map(header -> {
+        List<VariantResponse> items = headers.values().stream().map(header -> {
             int available = header.quantityOnHand() - header.quantityReserved();
             return new VariantResponse(header.id(), header.sellerSku(), header.barcode(),
                     Collections.unmodifiableMap(selections.get(header.id())), header.priceMinor(),
@@ -639,6 +651,7 @@ public class ProductRepository {
                     header.heightMm(), header.status(), header.quantityOnHand(), header.quantityReserved(),
                     available, header.reorderPoint());
         }).toList();
+        return new VariantBundle(items, rows.isEmpty() ? 0 : rows.getFirst().soldCount());
     }
 
     private List<ImageResponse> images(UUID productId) {
@@ -662,10 +675,11 @@ public class ProductRepository {
         Set<UUID> activeVariantIds = publicVariants.stream().map(PublicVariantResponse::id).collect(java.util.stream.Collectors.toSet());
         List<ImageResponse> publicImages = product.images().stream()
                 .filter(image -> image.variantId() == null || activeVariantIds.contains(image.variantId())).toList();
-        return new PublicProductResponse(product.id(), product.shopId(), product.categoryId(), product.brandId(),
+        return new PublicProductResponse(product.id(), product.shopId(), product.shopName(), product.shopSlug(),
+                product.categoryId(), product.brandId(),
                 product.name(), product.slug(), product.description(), product.material(), product.fitType(),
                 product.targetGender(), product.careInstructions(), product.sizeChart(), product.publishedAt(),
-                product.options(), publicVariants, publicImages);
+                product.options(), publicVariants, publicImages, product.soldCount());
     }
 
     private Optional<ProductRow> queryRow(String clause, Object... args) {
@@ -680,7 +694,8 @@ public class ProductRepository {
                 rs.getString("description"), rs.getString("material"), rs.getString("fit_type"),
                 rs.getString("target_gender"), rs.getString("care_instructions"),
                 parseObject(rs.getString("size_chart")), rs.getLong("version"), rs.getString("status"), instant(rs, "published_at"),
-                rs.getObject("owner_user_id", UUID.class), instant(rs, "created_at"), instant(rs, "updated_at"));
+                rs.getObject("owner_user_id", UUID.class), rs.getString("shop_name"), rs.getString("shop_slug"),
+                instant(rs, "created_at"), instant(rs, "updated_at"));
     }
 
     private ModerationCaseResponse mapCase(ResultSet rs, int row) throws SQLException {
@@ -749,7 +764,7 @@ public class ProductRepository {
                                   Long compareAtPriceMinor, int weightGrams, Integer lengthMm,
                                   Integer widthMm, Integer heightMm, String status,
                                   int quantityOnHand, int quantityReserved, int reorderPoint,
-                                  String selectionType, String selectionCode) { }
+                                  String selectionType, String selectionCode, long soldCount) { }
     private record VariantHeader(UUID id, String sellerSku, String barcode, long priceMinor,
                                  Long compareAtPriceMinor, int weightGrams, Integer lengthMm,
                                  Integer widthMm, Integer heightMm, String status,
@@ -759,14 +774,17 @@ public class ProductRepository {
                              String name, String slug, String description, String material, String fitType,
                              String targetGender, String careInstructions, Map<String, Object> sizeChart,
                              long version, String status, Instant publishedAt, UUID ownerUserId,
+                             String shopName, String shopSlug,
                              Instant createdAt, Instant updatedAt) { }
     public record InventoryRow(UUID variantId, UUID productId, int onHand, int reserved, int reorderPoint) { }
     public record OptionSelection(UUID optionId, UUID valueId) { }
     public record VariantRow(UUID id, UUID productId, UUID shopId, String sellerSku, String status,
                              long priceMinor, Long compareAtPriceMinor, int reserved) { }
     public record ImageRow(UUID id, UUID productId, UUID variantId, boolean primary) { }
-    public record CatalogFilter(String query, UUID categoryId, UUID brandId, Gender gender,
-                                Long minPriceMinor, Long maxPriceMinor, boolean inStock, ProductSort sort) { }
+    private record VariantBundle(List<VariantResponse> items, long soldCount) { }
+    public record CatalogFilter(String query, UUID shopId, UUID categoryId, UUID brandId, Gender gender,
+                                Long minPriceMinor, Long maxPriceMinor, boolean inStock,
+                                boolean onSale, ProductSort sort) { }
     public record CatalogCursor(Instant publishedAt, Long price, String name, UUID id) { }
     public record CatalogEntry(PublicProductSummaryResponse product, Instant publishedAt, long price, String name, UUID id) { }
 }

@@ -213,6 +213,13 @@ public class ShopFinanceService {
         return finances.settings(shopId).orElseThrow();
     }
 
+    @Transactional(readOnly = true)
+    @PreAuthorize("@platformAuthorization.hasPermission(authentication, 'platform.finance.manage')")
+    public FinanceSettingsResponse adminSettings(UUID shopId) {
+        requireShop(shopId);
+        return finances.settings(shopId).orElseThrow();
+    }
+
     private void payoutAuditAndNotify(UUID actor, PayoutState state, String target, String note) {
         audit.record(actor, state.shopId(), "SHOP_PAYOUT_" + target, "SHOP_PAYOUT", state.id(),
                 Map.of("amountMinor", state.amount(), "status", target));

@@ -209,8 +209,8 @@ class ProductServiceTests {
         CatalogEntry firstEntry = new CatalogEntry(first, published, 100_000, "ao", UUID.randomUUID());
         CatalogEntry secondEntry = new CatalogEntry(second, published.minusSeconds(1), 120_000, "quan", UUID.randomUUID());
         when(products.activeProducts(any(), isNull(), eq(2))).thenReturn(List.of(firstEntry, secondEntry));
-        PublicProductQuery query = new PublicProductQuery(null, null, null, null,
-                null, null, false, ProductSort.NEWEST, null, 1);
+        PublicProductQuery query = new PublicProductQuery(null, null, null, null, null,
+                null, null, false, false, ProductSort.NEWEST, null, 1);
 
         var page = service.publicProducts(query);
         assertThat(page.items()).containsExactly(first);
@@ -219,12 +219,26 @@ class ProductServiceTests {
 
         reset(products);
         when(products.activeProducts(any(), any(), eq(2))).thenReturn(List.of());
-        service.publicProducts(new PublicProductQuery(null, null, null, null,
-                null, null, false, ProductSort.NEWEST, page.nextCursor(), 1));
+        service.publicProducts(new PublicProductQuery(null, null, null, null, null,
+                null, null, false, false, ProductSort.NEWEST, page.nextCursor(), 1));
         var cursor = org.mockito.ArgumentCaptor.forClass(ProductRepository.CatalogCursor.class);
         verify(products).activeProducts(any(), cursor.capture(), eq(2));
         assertThat(cursor.getValue().publishedAt()).isEqualTo(firstEntry.publishedAt());
         assertThat(cursor.getValue().id()).isEqualTo(firstEntry.id());
+    }
+
+    @Test
+    void publicCatalogPassesShopAndSaleFiltersToTheRepository() {
+        UUID shopId = UUID.randomUUID();
+        when(products.activeProducts(any(), isNull(), eq(21))).thenReturn(List.of());
+
+        service.publicProducts(new PublicProductQuery(null, shopId, null, null, null,
+                null, null, false, true, ProductSort.NEWEST, null, 20));
+
+        var filter = org.mockito.ArgumentCaptor.forClass(ProductRepository.CatalogFilter.class);
+        verify(products).activeProducts(filter.capture(), isNull(), eq(21));
+        assertThat(filter.getValue().shopId()).isEqualTo(shopId);
+        assertThat(filter.getValue().onSale()).isTrue();
     }
 
     private CreateProductRequest request(UUID categoryId, List<VariantRequest> variants) {
@@ -245,21 +259,22 @@ class ProductServiceTests {
         Instant now = Instant.parse("2026-10-28T00:00:00Z");
         return new ProductRow(UUID.randomUUID(), shopId, UUID.randomUUID(), null, "AO-01",
                 "Áo thun", "ao-thun-12345678", "Mô tả", "Cotton", "Regular", "UNISEX",
-                null, null, 0L, status, "ACTIVE".equals(status) ? now : null, UUID.randomUUID(), now, now);
+                null, null, 0L, status, "ACTIVE".equals(status) ? now : null, UUID.randomUUID(),
+                "My Shop", "my-shop", now, now);
     }
 
     private ProductRow withStatus(ProductRow row, String status) {
         return new ProductRow(row.id(), row.shopId(), row.categoryId(), row.brandId(), row.sellerProductCode(),
                 row.name(), row.slug(), row.description(), row.material(), row.fitType(), row.targetGender(),
                 row.careInstructions(), row.sizeChart(), row.version(), status, row.publishedAt(), row.ownerUserId(),
-                row.createdAt(), row.updatedAt());
+                row.shopName(), row.shopSlug(), row.createdAt(), row.updatedAt());
     }
 
     private ProductRow withVersion(ProductRow row, long version) {
         return new ProductRow(row.id(), row.shopId(), row.categoryId(), row.brandId(), row.sellerProductCode(),
                 row.name(), row.slug(), row.description(), row.material(), row.fitType(), row.targetGender(),
                 row.careInstructions(), row.sizeChart(), version, row.status(), row.publishedAt(), row.ownerUserId(),
-                row.createdAt(), row.updatedAt());
+                row.shopName(), row.shopSlug(), row.createdAt(), row.updatedAt());
     }
 
     private ModerationCaseResponse moderationCase(ProductRow product) {

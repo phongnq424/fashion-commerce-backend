@@ -23,17 +23,19 @@ public class ProductController {
     @GetMapping
     public CursorPageResponse<PublicProductSummaryResponse> products(
             @RequestParam(name = "q", required = false) String query,
+            @RequestParam(required = false) UUID shopId,
             @RequestParam(required = false) UUID categoryId,
             @RequestParam(required = false) UUID brandId,
             @RequestParam(required = false) Gender gender,
             @RequestParam(required = false) Long minPriceMinor,
             @RequestParam(required = false) Long maxPriceMinor,
             @RequestParam(defaultValue = "false") boolean inStock,
+            @RequestParam(defaultValue = "false") boolean onSale,
             @RequestParam(defaultValue = "NEWEST") ProductSort sort,
             @RequestParam(required = false) String cursor,
             @RequestParam(defaultValue = "20") int limit) {
-        return service.publicProducts(new PublicProductQuery(query, categoryId, brandId, gender,
-                minPriceMinor, maxPriceMinor, inStock, sort, cursor, limit));
+        return service.publicProducts(new PublicProductQuery(query, shopId, categoryId, brandId, gender,
+                minPriceMinor, maxPriceMinor, inStock, onSale, sort, cursor, limit));
     }
 
     @GetMapping("/{productId}")

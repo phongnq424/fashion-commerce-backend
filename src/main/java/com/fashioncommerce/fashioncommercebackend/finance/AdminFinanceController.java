@@ -36,6 +36,10 @@ public class AdminFinanceController {
                                @Valid @RequestBody MarkPayoutPaidRequest request) {
         return service.markPaid(user(identity), payoutId, request);
     }
+    @GetMapping("/shops/{shopId}/settings")
+    public FinanceSettingsResponse settings(@PathVariable UUID shopId) {
+        return service.adminSettings(shopId);
+    }
     @PutMapping("/shops/{shopId}/settings")
     public FinanceSettingsResponse updateSettings(Authentication identity, @PathVariable UUID shopId,
                                                    @Valid @RequestBody UpdateFinanceSettingsRequest request) {

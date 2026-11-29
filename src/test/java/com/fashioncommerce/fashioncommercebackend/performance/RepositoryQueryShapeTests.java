@@ -22,7 +22,8 @@ class RepositoryQueryShapeTests {
     void publicProductDetailUsesFourFixedQueries() {
         ProductRow product = new ProductRow(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), null,
                 null, "Product", "product", "Description", null, null, "UNISEX", null,
-                Map.of(), 1, "ACTIVE", Instant.now(), UUID.randomUUID(), Instant.now(), Instant.now());
+                Map.of(), 1, "ACTIVE", Instant.now(), UUID.randomUUID(), "Shop", "shop",
+                Instant.now(), Instant.now());
         RecordingJdbcTemplate jdbc = new RecordingJdbcTemplate(product);
         ProductRepository repository = new ProductRepository(jdbc, new ObjectMapper(), new AssetUrlResolver(""));
 
@@ -44,6 +45,11 @@ class RepositoryQueryShapeTests {
         jdbc.queries.clear();
         repository.invitations(UUID.randomUUID());
         assertThat(jdbc.queries).singleElement().asString().contains("array_agg(r.code");
+
+        jdbc.queries.clear();
+        repository.findForUser(UUID.randomUUID(), 21, 0);
+        assertThat(jdbc.queries).singleElement().asString()
+                .contains("my_roles", "my_permissions", "role_permissions");
     }
 
     private static final class RecordingJdbcTemplate extends JdbcTemplate {

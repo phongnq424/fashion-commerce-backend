@@ -129,6 +129,15 @@ class ShopFinanceServiceTests {
         verify(finances, never()).orderMetrics(any(), any(), any());
     }
 
+    @Test
+    void platformFinanceCanReadTheVersionBeforeUpdatingSettings() {
+        FinanceSettingsResponse settings = new FinanceSettingsResponse(shopId, 500, 100_000, 4, Instant.now());
+        when(finances.settings(shopId)).thenReturn(Optional.of(settings));
+
+        assertThat(service.adminSettings(shopId)).isSameAs(settings);
+        verify(finances).shopExists(shopId);
+    }
+
     private PayoutResponse payout(String status, long version, String reference) {
         Instant now = Instant.now();
         return new PayoutResponse(payoutId, "PAY-001", shopId, 200_000, "VND", status,

@@ -86,12 +86,38 @@ public class ReviewRepository {
                 """, this::map, productId, limitPlusOne, offset);
     }
 
+    public boolean publicShopExists(UUID shopId) {
+        return Boolean.TRUE.equals(jdbc.queryForObject(
+                "select exists(select 1 from shops where id=? and status='ACTIVE')", Boolean.class, shopId));
+    }
+
+    public List<ReviewResponse> publicShopReviews(UUID shopId, Integer rating, int limitPlusOne, int offset) {
+        if (rating == null) {
+            return jdbc.query(BASE_SELECT + """
+                     where r.shop_id=? and r.status='PUBLISHED'
+                     order by r.created_at desc,r.id desc limit ? offset ?
+                    """, this::map, shopId, limitPlusOne, offset);
+        }
+        return jdbc.query(BASE_SELECT + """
+                 where r.shop_id=? and r.status='PUBLISHED' and r.rating=?
+                 order by r.created_at desc,r.id desc limit ? offset ?
+                """, this::map, shopId, rating, limitPlusOne, offset);
+    }
+
     public ReviewSummaryResponse summary(UUID productId) {
         return jdbc.query("""
                 select count(*) review_count,coalesce(avg(rating),0) average_rating
                 from product_reviews where product_id=? and status='PUBLISHED'
                 """, (rs, row) -> new ReviewSummaryResponse(rs.getLong("review_count"),
                 rs.getDouble("average_rating")), productId).getFirst();
+    }
+
+    public ReviewSummaryResponse shopSummary(UUID shopId) {
+        return jdbc.query("""
+                select count(*) review_count,coalesce(avg(rating),0) average_rating
+                from product_reviews where shop_id=? and status='PUBLISHED'
+                """, (rs, row) -> new ReviewSummaryResponse(rs.getLong("review_count"),
+                rs.getDouble("average_rating")), shopId).getFirst();
     }
 
     private ReviewResponse map(ResultSet rs, int row) throws SQLException {
