@@ -25,10 +25,13 @@ interface ApiError {
   code: string;
   message: string;
   path: string;
+  fieldErrors: Array<{ field: string; code: string; message: string }>;
 }
 ```
 
-Validation body/query/path sai thường trả `400 REQUEST_INVALID`. Không có hoặc access token không hợp lệ trả
+Validation body/query/path sai thường trả `400 REQUEST_INVALID`, với `fieldErrors` chỉ rõ trường và quy tắc bị lỗi,
+không chứa giá trị đã nhập. Lỗi JSON không đọc được trả thông báo an toàn và `fieldErrors: []`.
+Không có hoặc access token không hợp lệ trả
 `401 AUTH_UNAUTHORIZED`; không đủ quyền trả `403 ACCESS_DENIED`.
 
 ### Pagination
@@ -57,6 +60,7 @@ Offset pagination mặc định `limit=20&offset=0`. Public product dùng opaque
 | Method | Endpoint | Access | Request | Response |
 |---|---|---|---|---|
 | POST | `/auth/register/otp` | Public | `RegistrationOtpRequest` | `202 OtpChallengeResponse` |
+| POST | `/auth/register/verify` | Public | `VerifyRegistrationEmailRequest` | `200 RegistrationVerificationResponse` |
 | POST | `/auth/register` | Public | `RegisterRequest` | `201 UserResponse` |
 | POST | `/auth/password-reset/otp` | Public | `PasswordResetOtpRequest` | `202 OtpChallengeResponse` |
 | POST | `/auth/password-reset` | Public | `PasswordResetRequest` | `204` |
@@ -75,12 +79,22 @@ interface OtpChallengeResponse {
   resendAfter: number;         // seconds
 }
 
-interface RegisterRequest {
+interface VerifyRegistrationEmailRequest {
   email: string;
+  otp: string;                 // đúng 6 chữ số
+}
+
+interface RegistrationVerificationResponse {
+  email: string;               // email đã được backend chuẩn hóa và xác minh
+  registrationToken: string;   // proof tạm 43 ký tự, KHÔNG phải access token
+  expiresIn: number;           // giây; mặc định 600
+}
+
+interface RegisterRequest {
+  registrationToken: string;
   phone: string;               // bắt buộc; 0901234567, 84901234567 hoặc +84901234567
   password: string;
   displayName: string;
-  otp: string;                 // đúng 6 chữ số
 }
 
 interface LoginRequest {
@@ -119,10 +133,17 @@ interface UserResponse {
 }
 ```
 
-Luồng đăng ký: gọi `/auth/register/otp` với email, người dùng nhập mã nhận qua Gmail, sau đó gửi toàn bộ
-`RegisterRequest` (bao gồm email và số điện thoại bắt buộc) tới `/auth/register`. Backend chuẩn hóa số Việt Nam
-về E.164 (`0901234567` thành `+84901234567`). OTP mặc định hết hạn sau 5 phút, chỉ dùng một lần, có thời gian
-chờ gửi lại và giới hạn số lần thử. Frontend không lưu OTP lâu dài và không ghi OTP vào log.
+Luồng đăng ký: nhập email → gọi `/auth/register/otp` → gửi email và mã tới `/auth/register/verify`
+→ nhận proof tạm → nhập tên, số điện thoại, mật khẩu → gửi `RegisterRequest` tới `/auth/register`.
+Hai bước đầu không tạo user/credential trong PostgreSQL. Challenge và proof chỉ được lưu tạm trong Redis,
+có TTL; bỏ ngang sẽ không để lại tài khoản. Email của tài khoản được lấy từ proof phía server, không lấy từ
+một field email có thể sửa trên frontend. Backend chuẩn hóa số Việt Nam về E.164 (`0901234567` → `+84901234567`).
+
+OTP mặc định hết hạn sau 5 phút, chỉ dùng một lần, có cooldown và giới hạn thử. Proof mặc định có hạn 10 phút
+(`REGISTRATION_TOKEN_TTL`), được khóa khi đăng ký và chỉ tiêu thụ sau khi transaction tạo tài khoản commit.
+Sai dữ liệu/trùng số điện thoại/rollback không bắt verify lại nếu proof còn hạn. Frontend chỉ giữ proof trong
+bộ nhớ modal, không lưu localStorage hay log; đổi email phải xác minh lại. `RegisterRequest` không nhận email hoặc OTP.
+Mật khẩu cần ít nhất 12 Unicode code point, có chữ và số, tối đa 72 byte UTF-8; không trim mật khẩu.
 
 Đăng nhập chấp nhận email hoặc số điện thoại trong field `identifier`. Số điện thoại có thể gửi ở dạng
 `0901234567`, `84901234567` hoặc `+84901234567`.
@@ -133,6 +154,8 @@ Sau đó gọi `/auth/password-reset` với cùng tài khoản, OTP và mật kh
 thu hồi toàn bộ refresh session cũ và trả `204`.
 
 Lỗi riêng: `400 AUTH_OTP_INVALID_OR_EXPIRED`, `409 AUTH_PHONE_EXISTS`, `409 AUTH_EMAIL_EXISTS`,
+`400 AUTH_REGISTRATION_TOKEN_INVALID_OR_EXPIRED`, `409 AUTH_REGISTRATION_IN_PROGRESS`,
+`503 AUTH_OTP_TEMPORARILY_UNAVAILABLE`,
 `429 AUTH_OTP_RESEND_TOO_SOON`, `429 AUTH_OTP_DAILY_LIMIT`, `503 AUTH_OTP_DELIVERY_FAILED`,
 `503 AUTH_EMAIL_NOT_CONFIGURED`.
 
@@ -1160,7 +1183,7 @@ Lỗi chính: `404 COD_COLLECTION_NOT_FOUND`, `409 COD_ORDER_NOT_DELIVERED`,
 
 | Method | Endpoint | Request | Response |
 |---|---|---|---|
-| GET | `/products/{productId}/reviews?limit=20&offset=0` | - | `200 ProductReviewsResponse` (Public) |
+| GET | `/products/{productId}/reviews?rating=&limit=20&offset=0` | - | `200 ProductReviewsResponse` (Public) |
 | GET | `/shops/{shopId}/reviews?rating=&limit=20&offset=0` | - | `200 ShopReviewsResponse` (Public) |
 | POST | `/order-items/{orderItemId}/review` | `ReviewRequest` | `201 ReviewResponse` |
 | PUT | `/reviews/{reviewId}` | `ReviewRequest` | `200 ReviewResponse` |
@@ -1179,6 +1202,9 @@ interface SellerReplyRequest {
 }
 
 interface ReviewResponse {
+  status: "PUBLISHED" | "HIDDEN";
+  productName: string;
+  productImageUrl: string | null;
   id: string;
   orderItemId: string;
   productId: string;
@@ -1195,7 +1221,7 @@ interface ReviewResponse {
 }
 
 interface ProductReviewsResponse {
-  summary: { count: number; averageRating: number };
+  summary: { count: number; averageRating: number; breakdown: Record<number, number> };
   items: ReviewResponse[];
   limit: number;
   offset: number;
@@ -1204,7 +1230,7 @@ interface ProductReviewsResponse {
 
 interface ShopReviewsResponse {
   shopId: string;
-  summary: { count: number; averageRating: number };
+  summary: { count: number; averageRating: number; breakdown: Record<number, number> };
   items: ReviewResponse[];
   rating: 1 | 2 | 3 | 4 | 5 | null;
   limit: number;
@@ -1490,4 +1516,41 @@ Các bảng database đã tồn tại nhưng hiện chưa có controller/service
 
 - payment callback cho các cổng online
 - tự động tạo vận đơn và nhận webhook từ hãng vận chuyển
+
+## 22. Đồng bộ frontend và backend
+
+- `POST /shops/{shopId}/finance/payouts` bắt buộc có header `Idempotency-Key`.
+  Frontend giữ cùng khóa khi thử lại cùng yêu cầu sau lỗi mạng.
+- COD chỉ `available=true` khi mọi shop trong checkout bật `allowCod`. Backend kiểm tra lại lúc đặt đơn.
+  Shop bật `autoAcceptOrders` tạo đơn con `PROCESSING`, có `confirmedAt`; đơn tổng cũng sang `PROCESSING`
+  nếu có shop tự xác nhận. Các shop còn lại tiếp tục ở `PENDING_CONFIRMATION`.
+- `GET /shops/{shopId}/shipping-providers` cần `shop.profile.read`, trả `ShippingProviderResponse[]`
+  theo cấu hình shop, gồm `available`, `enabled`, `pickupAddressId`. Chỉ hãng đang bật và khả dụng được chọn giao.
+- `ShopResponse.pickupAddress` dùng thống nhất `addressLine1`, `addressLine2`, `ward`, `district`,
+  `province`, `provinceCode`, `postalCode`, `countryCode`, `contactName`, `contactPhone`.
+  Response vẫn chuyển đổi được dữ liệu đăng ký cũ (`addressDetail`, `provinceName`, `wardName`).
+  Sửa địa chỉ hồ sơ đồng thời cập nhật địa chỉ đang dùng bởi cấu hình giao hàng.
+- PATCH shop/sản phẩm phân biệt trường **không gửi** (giữ nguyên) và **gửi `null`** (xóa trường tùy chọn).
+  Các trường bắt buộc như tên, danh mục, giới tính và địa chỉ lấy hàng không được xóa.
+- Đọc danh sách/chi tiết sản phẩm cần `shop.product.read` **hoặc** `shop.inventory.read` để nhân viên đơn hàng
+  xem tồn kho. Chỉnh tồn kho vẫn cần `shop.inventory.adjust`. Frontend dùng `myPermissions` để hiển thị thao tác.
+- Đọc trả hàng phía shop cần `shop.returns.respond` hoặc `shop.refunds.manage`. Duyệt/nhận hàng vẫn cần
+  `shop.returns.respond`, hoàn COD cần `shop.refunds.manage`. `ReturnResponse` có thêm `paymentMethod`,
+  `codStatus`, `buyerName` để hiển thị đúng trạng thái và thao tác.
+- `GET /orders/{orderId}/reviews` cần `review.manage_own`, trả `ReviewResponse[]` chỉ của buyer hiện tại
+  trong đơn đó, gồm cả review bị ẩn. Dùng dữ liệu này để xác định viết/sửa review, thay cho localStorage.
+- Review công khai hỗ trợ lọc `rating=1..5`, phân trang `limit/offset/hasMore`. `summary.breakdown`
+  là số lượng theo từng mức sao của **toàn bộ** review công khai, không phụ thuộc trang hay bộ lọc.
+  `ReviewResponse` có `productName`/`productImageUrl`; đọc đánh giá không cần gọi API sản phẩm riêng của seller.
+- `OrderItemResponse.imageUrl` lấy từ ảnh snapshot tại thời điểm mua. Migration V25 bổ sung
+  `order_items.image_key_snapshot` và bổ sung ảnh hiện tại cho đơn cũ khi còn ảnh phù hợp.
+  `OrderResponse.shops[].shipment` trả dữ liệu vận chuyển, gồm mã vận đơn và `estimatedDeliveryAt`.
+- Thông báo `RETURN_REQUESTED`, `RETURN_CANCELLED`, `RETURN_DISPATCHED` dẫn đến trang seller;
+  thông báo quyết định/nhận hàng/hoàn tiền dẫn đến trang buyer. Payload seller có `shopId` để chọn đúng shop.
+  Phản hồi review có `productId`; thông báo payout có `shopId` và `payoutId`.
+- Frontend tiếp tục tải danh sách theo `hasMore`/`nextCursor`, không coi mốc 300/500/100/50 là hết dữ liệu.
+  Nếu gọi helper với giới hạn số trang rõ ràng thì kết quả vẫn giữ `hasMore=true` khi còn dữ liệu.
+- Dashboard seller dùng `GET /shops/{shopId}/reports/sales` cho doanh thu thuần, kỳ trước và biểu đồ ngày.
+  Doanh thu được ghi theo ledger, bao gồm phí/hoàn tiền; không cộng các đơn chưa giao thành doanh thu đã nhận.
+  Biểu đồ hỗ trợ số âm khi tiền hoàn vượt doanh thu trong kỳ.
 
