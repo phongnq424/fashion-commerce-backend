@@ -35,6 +35,7 @@ import java.security.SecureRandom;
 import java.time.Instant;
 import java.util.*;
 import static org.mockito.Mockito.*;
+import static org.hamcrest.Matchers.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
@@ -54,6 +55,7 @@ class SecurityHttpTests {
     private static final String KEY;
     static { byte[] bytes = new byte[32]; new SecureRandom().nextBytes(bytes); KEY = Base64.getEncoder().encodeToString(bytes); }
     private final UUID userId = UUID.randomUUID();
+    private static final String REGISTRATION_TOKEN = "a".repeat(43);
 
     @DynamicPropertySource static void properties(DynamicPropertyRegistry registry) {
         registry.add("security.jwt.secret-base64", () -> KEY);
@@ -115,13 +117,64 @@ class SecurityHttpTests {
     }
     @Test void publicRegistrationRejectsInjectedRolesAndInvalidPayloads() throws Exception {
         mvc.perform(post("/api/v1/auth/register").contentType(MediaType.APPLICATION_JSON).content("""
-                {"email":"me@example.com","phone":"0901234567","password":"StrongPassword123","displayName":"Me","otp":"123456","role":"PLATFORM_ADMIN"}
-                """)).andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("REQUEST_INVALID"));
+                {"registrationToken":"%s","phone":"0901234567","password":"StrongPassword123","displayName":"Me","role":"PLATFORM_ADMIN"}
+                """.formatted(REGISTRATION_TOKEN))).andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("REQUEST_INVALID"));
         mvc.perform(post("/api/v1/auth/register").contentType(MediaType.APPLICATION_JSON).content("""
                 {"email":"wrong","phone":"invalid","password":"short","displayName":"","otp":"1"}
                 """)).andExpect(status().isBadRequest());
         verifyNoInteractions(authentication);
     }
+    @Test void registrationVerificationIsPublicAndReturnsOnlyEmailProof() throws Exception {
+        when(authentication.verifyRegistrationEmail(any()))
+                .thenReturn(new RegistrationVerificationResponse("me@example.com", REGISTRATION_TOKEN, 600));
+        mvc.perform(post("/api/v1/auth/register/verify").contentType(MediaType.APPLICATION_JSON).content("""
+                {"email":"me@example.com","otp":"123456"}
+                """))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(jsonPath("$.registrationToken").value(REGISTRATION_TOKEN))
+                .andExpect(jsonPath("$.expiresIn").value(600))
+                .andExpect(jsonPath("$.accessToken").doesNotExist())
+                .andExpect(jsonPath("$.id").doesNotExist());
+        verify(authentication, never()).register(any());
+    }
+
+    @Test void emailVerificationRejectsInvalidEmailAndOtpWithoutAccountCreation() throws Exception {
+        mvc.perform(post("/api/v1/auth/register/verify").contentType(MediaType.APPLICATION_JSON).content("""
+                {"email":"invalid","otp":"123"}
+                """))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("REQUEST_INVALID"))
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.startsWith("Validation failed for:")))
+                .andExpect(jsonPath("$.fieldErrors[*].field").value(hasItems("email", "otp")))
+                .andExpect(jsonPath("$.fieldErrors[?(@.field == 'otp')].code").value(hasItem("Pattern")));
+        verifyNoInteractions(authentication);
+    }
+
+    @Test void finalRegistrationReturnsFieldErrorsInsteadOfBlamingOtp() throws Exception {
+        mvc.perform(post("/api/v1/auth/register").contentType(MediaType.APPLICATION_JSON).content("""
+                {"registrationToken":"%s","phone":"0901234567","password":"Abc12345!","displayName":"Me"}
+                """.formatted(REGISTRATION_TOKEN)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("Validation failed for: password"))
+                .andExpect(jsonPath("$.fieldErrors[0].field").value("password"))
+                .andExpect(jsonPath("$.fieldErrors[0].code").value("StrongPassword"))
+                .andExpect(jsonPath("$.fieldErrors[0].message").value(containsString("12 characters")))
+                .andExpect(content().string(not(containsString("Abc12345!"))))
+                .andExpect(content().string(not(containsString("654321"))));
+        verifyNoInteractions(authentication);
+    }
+
+    @Test void malformedRegistrationDoesNotExposeSubmittedSecrets() throws Exception {
+        mvc.perform(post("/api/v1/auth/register/verify").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"password\":\"private-test-value\","))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("REQUEST_INVALID"))
+                .andExpect(jsonPath("$.message").value(containsString("malformed")))
+                .andExpect(content().string(not(containsString("private-test-value"))));
+        verifyNoInteractions(authentication);
+    }
+
     @Test void registrationOtpRequestIsPublicAndReturns202() throws Exception {
         when(authentication.requestRegistrationOtp(any())).thenReturn(new OtpChallengeResponse(300, 60));
         mvc.perform(post("/api/v1/auth/register/otp").contentType(MediaType.APPLICATION_JSON).content("""
@@ -145,8 +198,8 @@ class SecurityHttpTests {
     @Test void validRegistrationIsPublicAndReturns201() throws Exception {
         when(authentication.register(any())).thenReturn(new UserResponse(userId, "me@example.com", "+84901234567", "Me", "ACTIVE", Instant.now(), List.of("CUSTOMER")));
         mvc.perform(post("/api/v1/auth/register").contentType(MediaType.APPLICATION_JSON).content("""
-                {"email":"me@example.com","phone":"0901234567","password":"StrongPassword123","displayName":"Me","otp":"123456"}
-                """)).andExpect(status().isCreated()).andExpect(jsonPath("$.roles[0]").value("CUSTOMER"));
+                {"registrationToken":"%s","phone":"0901234567","password":"StrongPassword123","displayName":"Me"}
+                """.formatted(REGISTRATION_TOKEN))).andExpect(status().isCreated()).andExpect(jsonPath("$.roles[0]").value("CUSTOMER"));
     }
     @Test void loginErrorsAreGenericAndContainNoSecrets() throws Exception {
         when(authentication.login(any(), nullable(String.class), nullable(String.class)))
@@ -176,8 +229,8 @@ class SecurityHttpTests {
         var constraint = new org.hibernate.exception.ConstraintViolationException("private SQL details", new java.sql.SQLException(), "ix_users_3");
         when(authentication.register(any())).thenThrow(new org.springframework.dao.DataIntegrityViolationException("private", constraint));
         mvc.perform(post("/api/v1/auth/register").contentType(MediaType.APPLICATION_JSON).content("""
-                {"email":"me@example.com","phone":"0901234567","password":"StrongPassword123","displayName":"Me","otp":"123456"}
-                """)).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("AUTH_EMAIL_EXISTS"))
+                {"registrationToken":"%s","phone":"0901234567","password":"StrongPassword123","displayName":"Me"}
+                """.formatted(REGISTRATION_TOKEN))).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("AUTH_EMAIL_EXISTS"))
                 .andExpect(jsonPath("$.message").value("Email already registered"));
     }
     @Test void unexpectedFailureIsSanitizedAndWrongContentTypeUses415() throws Exception {

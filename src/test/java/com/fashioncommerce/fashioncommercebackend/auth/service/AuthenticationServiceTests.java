@@ -2,6 +2,7 @@ package com.fashioncommerce.fashioncommercebackend.auth.service;
 
 import com.fashioncommerce.fashioncommercebackend.auth.dto.*;
 import com.fashioncommerce.fashioncommercebackend.auth.otp.RegistrationOtpService;
+import com.fashioncommerce.fashioncommercebackend.auth.otp.RegistrationTokenService;
 import com.fashioncommerce.fashioncommercebackend.authorization.repository.AuthorizationRepository;
 import com.fashioncommerce.fashioncommercebackend.common.exception.ApiException;
 import com.fashioncommerce.fashioncommercebackend.security.config.SecurityProperties;
@@ -24,6 +25,8 @@ class AuthenticationServiceTests {
     private final AuthorizationRepository authorization = mock(AuthorizationRepository.class);
     private final TokenService tokens = mock(TokenService.class);
     private final RegistrationOtpService registrationOtps = mock(RegistrationOtpService.class);
+    private final RegistrationTokenService registrationTokens = mock(RegistrationTokenService.class);
+    private static final String PROOF = "a".repeat(43);
     private final BCryptPasswordEncoder passwords = new BCryptPasswordEncoder(4);
     private final Instant now = Instant.parse("2026-10-21T07:00:00Z");
     private final UUID id = UUID.randomUUID();
@@ -35,7 +38,11 @@ class AuthenticationServiceTests {
     @BeforeEach void setup() {
         var properties = new SecurityProperties(new SecurityProperties.Jwt("test", "unused", Duration.ofMinutes(15)), Duration.ofDays(14), List.of());
         service = new AuthenticationService(users, credentials, sessions, revokedAccessTokens, authorization,
-                passwords, tokens, properties, registrationOtps, Clock.fixed(now, ZoneOffset.UTC));
+                passwords, tokens, properties, registrationOtps, registrationTokens, Clock.fixed(now, ZoneOffset.UTC));
+        lenient().when(registrationTokens.withVerifiedEmail(anyString(), any())).thenAnswer(invocation -> {
+            java.util.function.Function<String, ?> action = invocation.getArgument(1);
+            return action.apply("customer@example.com");
+        });
         session = new UserSession(UUID.randomUUID(), id, "old-hash", now.minusSeconds(20), now.plusSeconds(500));
         lenient().when(tokens.hash("old-token")).thenReturn("old-hash");
         lenient().when(tokens.newRefreshToken()).thenReturn("new-token");
@@ -47,13 +54,13 @@ class AuthenticationServiceTests {
         when(authorization.customerRoleId()).thenReturn(Optional.of(role));
         when(users.saveAndFlush(any())).thenAnswer(invocation -> invocation.getArgument(0));
         when(authorization.platformRoles(any())).thenReturn(List.of("CUSTOMER"));
-        var response = service.register(new RegisterRequest("Customer@EXAMPLE.COM", "0901234567", "  StrongPassword123  ", " Customer ", "123456"));
+        var response = service.register(new RegisterRequest(PROOF, "0901234567", "  StrongPassword123  ", " Customer "));
         assertThat(response.email()).isEqualTo("customer@example.com");
         assertThat(response.phone()).isEqualTo("+84901234567");
         assertThat(response.roles()).containsExactly("CUSTOMER");
         assertThat(response.emailVerifiedAt()).isEqualTo(now);
         verify(authorization).assignCustomer(response.id(), role);
-        verify(registrationOtps).verifyAndConsume("customer@example.com", "123456");
+        verifyNoInteractions(registrationOtps);
         var captor = org.mockito.ArgumentCaptor.forClass(UserCredential.class);
         verify(credentials).saveAndFlush(captor.capture());
         assertThat(captor.getValue().getPasswordHash()).doesNotContain("StrongPassword");
@@ -64,19 +71,19 @@ class AuthenticationServiceTests {
     @Test void rejectsCaseInsensitiveDuplicateBeforeWriting() {
         when(authorization.customerRoleId()).thenReturn(Optional.of(UUID.randomUUID()));
         when(users.existsByEmailIgnoreCase("customer@example.com")).thenReturn(true);
-        assertThatThrownBy(() -> service.register(new RegisterRequest("CUSTOMER@EXAMPLE.COM", "0901234567", "StrongPassword123", "A", "123456")))
+        assertThatThrownBy(() -> service.register(new RegisterRequest(PROOF, "0901234567", "StrongPassword123", "A")))
                 .isInstanceOf(ApiException.class).hasMessage("Email already registered");
         verify(users, never()).saveAndFlush(any()); verifyNoInteractions(credentials);
     }
     @Test void rejectsDuplicatePhone() {
         when(authorization.customerRoleId()).thenReturn(Optional.of(UUID.randomUUID()));
         when(users.existsByPhone("+84901234567")).thenReturn(true);
-        assertThatThrownBy(() -> service.register(new RegisterRequest("a@example.com", "0901234567", "StrongPassword123", "A", "123456"))).isInstanceOf(ApiException.class);
+        assertThatThrownBy(() -> service.register(new RegisterRequest(PROOF, "0901234567", "StrongPassword123", "A"))).isInstanceOf(ApiException.class);
         verify(users, never()).saveAndFlush(any());
     }
     @Test void missingSeedRoleFailsBeforeWriting() {
         when(authorization.customerRoleId()).thenReturn(Optional.empty());
-        assertThatThrownBy(() -> service.register(new RegisterRequest("a@example.com", "0901234567", "StrongPassword123", "A", "123456"))).isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> service.register(new RegisterRequest(PROOF, "0901234567", "StrongPassword123", "A"))).isInstanceOf(IllegalStateException.class);
         verify(users, never()).saveAndFlush(any());
     }
     @Test void otpRequestNormalizesEmailAndDoesNotDeliverForExistingAccount() {
@@ -85,6 +92,30 @@ class AuthenticationServiceTests {
         when(registrationOtps.request("customer@example.com", false)).thenReturn(accepted);
         assertThat(service.requestRegistrationOtp(new RegistrationOtpRequest(" Customer@EXAMPLE.COM "))).isEqualTo(accepted);
         verify(registrationOtps).request("customer@example.com", false);
+    }
+    @Test void verifyingEmailOnlyIssuesTemporaryProofAndDoesNotCreateAccount() {
+        var proof = new RegistrationVerificationResponse("customer@example.com", PROOF, 600);
+        when(registrationTokens.issue("customer@example.com")).thenReturn(proof);
+        assertThat(service.verifyRegistrationEmail(new VerifyRegistrationEmailRequest(" Customer@EXAMPLE.COM ", "123456")))
+                .isEqualTo(proof);
+        var order = inOrder(registrationOtps, registrationTokens);
+        order.verify(registrationOtps).verifyAndConsume("customer@example.com", "123456");
+        order.verify(registrationTokens).issue("customer@example.com");
+        verifyNoInteractions(users, credentials, sessions, authorization);
+    }
+    @Test void invalidOtpCannotIssueRegistrationProof() {
+        doThrow(new ApiException(org.springframework.http.HttpStatus.BAD_REQUEST, "AUTH_OTP_INVALID_OR_EXPIRED", "Invalid OTP"))
+                .when(registrationOtps).verifyAndConsume(anyString(), anyString());
+        assertThatThrownBy(() -> service.verifyRegistrationEmail(new VerifyRegistrationEmailRequest("customer@example.com", "000000")))
+                .isInstanceOf(ApiException.class);
+        verifyNoInteractions(registrationTokens, users, credentials);
+    }
+    @Test void expiredOrReusedProofCannotWriteAnAccount() {
+        when(registrationTokens.withVerifiedEmail(eq(PROOF), any())).thenThrow(new ApiException(
+                org.springframework.http.HttpStatus.BAD_REQUEST, "AUTH_REGISTRATION_TOKEN_INVALID_OR_EXPIRED", "Expired proof"));
+        assertThatThrownBy(() -> service.register(new RegisterRequest(PROOF, "0901234567", "StrongPassword123", "Buyer")))
+                .isInstanceOf(ApiException.class).hasMessage("Expired proof");
+        verifyNoInteractions(users, credentials, authorization);
     }
     @Test void passwordResetOtpRequestAcceptsPhoneAndDeliversToAccountEmail() {
         var accepted = new OtpChallengeResponse(300, 60);

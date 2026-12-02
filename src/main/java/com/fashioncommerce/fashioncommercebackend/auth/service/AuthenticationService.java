@@ -2,6 +2,7 @@ package com.fashioncommerce.fashioncommercebackend.auth.service;
 
 import com.fashioncommerce.fashioncommercebackend.auth.dto.*;
 import com.fashioncommerce.fashioncommercebackend.auth.otp.RegistrationOtpService;
+import com.fashioncommerce.fashioncommercebackend.auth.otp.RegistrationTokenService;
 import com.fashioncommerce.fashioncommercebackend.authorization.repository.AuthorizationRepository;
 import com.fashioncommerce.fashioncommercebackend.common.exception.ApiException;
 import com.fashioncommerce.fashioncommercebackend.security.config.SecurityProperties;
@@ -28,17 +29,20 @@ public class AuthenticationService {
     private final TokenService tokens;
     private final SecurityProperties properties;
     private final RegistrationOtpService registrationOtps;
+    private final RegistrationTokenService registrationTokens;
     private final Clock clock;
     private final String dummyHash;
 
     public AuthenticationService(UserRepository users, UserCredentialRepository credentials, UserSessionRepository sessions,
                                  RevokedAccessTokenRepository revokedAccessTokens,
                                  AuthorizationRepository authorization, PasswordEncoder passwords, TokenService tokens,
-                                 SecurityProperties properties, RegistrationOtpService registrationOtps, Clock clock) {
+                                 SecurityProperties properties, RegistrationOtpService registrationOtps,
+                                 RegistrationTokenService registrationTokens, Clock clock) {
         this.users = users; this.credentials = credentials; this.sessions = sessions;
         this.revokedAccessTokens = revokedAccessTokens; this.authorization = authorization;
         this.passwords = passwords; this.tokens = tokens; this.properties = properties;
         this.registrationOtps = registrationOtps; this.clock = clock;
+        this.registrationTokens = registrationTokens;
         dummyHash = passwords.encode(UUID.randomUUID().toString());
     }
 
@@ -58,13 +62,21 @@ public class AuthenticationService {
         return registrationOtps.requestPasswordReset(subject, deliver);
     }
 
+    public RegistrationVerificationResponse verifyRegistrationEmail(VerifyRegistrationEmailRequest request) {
+        String email = normalizeEmail(request.email());
+        registrationOtps.verifyAndConsume(email, request.otp());
+        return registrationTokens.issue(email);
+    }
+
     @Transactional
     public UserResponse register(RegisterRequest request) {
-        String email = normalizeEmail(request.email());
+        return registrationTokens.withVerifiedEmail(request.registrationToken(), email -> createAccount(email, request));
+    }
+
+    private UserResponse createAccount(String email, RegisterRequest request) {
         String phone = PhoneNumberNormalizer.normalizeVietnameseMobile(request.phone());
         UUID roleId = authorization.customerRoleId().orElseThrow(() -> new IllegalStateException("Missing PLATFORM CUSTOMER seed role"));
-        // Validate possession before revealing whether either identifier already exists.
-        registrationOtps.verifyAndConsume(email, request.otp());
+        // Email comes only from the server-side proof, never from an editable request field.
         if (users.existsByEmailIgnoreCase(email)) throw new ApiException(HttpStatus.CONFLICT, "AUTH_EMAIL_EXISTS", "Email already registered");
         if (users.existsByPhone(phone)) {
             throw new ApiException(HttpStatus.CONFLICT, "AUTH_PHONE_EXISTS", "Phone already registered");

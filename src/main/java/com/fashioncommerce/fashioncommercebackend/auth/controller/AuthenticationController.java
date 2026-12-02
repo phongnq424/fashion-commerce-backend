@@ -14,6 +14,12 @@ public class AuthenticationController {
     private final AuthenticationService service;
     public AuthenticationController(AuthenticationService service) { this.service = service; }
 
+    @PostMapping("/register/verify")
+    public ResponseEntity<RegistrationVerificationResponse> verifyRegistrationEmail(
+            @Valid @RequestBody VerifyRegistrationEmailRequest request) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(service.verifyRegistrationEmail(request));
+    }
+
     @PostMapping("/register/otp")
     public ResponseEntity<OtpChallengeResponse> requestRegistrationOtp(@Valid @RequestBody RegistrationOtpRequest request) {
         return ResponseEntity.accepted().cacheControl(CacheControl.noStore()).body(service.requestRegistrationOtp(request));

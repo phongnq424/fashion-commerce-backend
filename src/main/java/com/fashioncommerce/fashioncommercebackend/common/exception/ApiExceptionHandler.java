@@ -19,6 +19,9 @@ import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 
 import java.time.Instant;
+import java.util.Comparator;
+import java.util.List;
+import java.util.stream.Collectors;
 
 @RestControllerAdvice
 public class ApiExceptionHandler {
@@ -28,11 +31,57 @@ public class ApiExceptionHandler {
         return error(ex.getStatus(), ex.getCode(), ex.getMessage(), request);
     }
 
-    @ExceptionHandler({MethodArgumentNotValidException.class, HttpMessageNotReadableException.class,
-            ConstraintViolationException.class, MethodArgumentTypeMismatchException.class,
-            MissingRequestHeaderException.class, MissingServletRequestParameterException.class})
-    ResponseEntity<ApiError> invalidRequest(Exception ex, HttpServletRequest request) {
-        return error(HttpStatus.BAD_REQUEST, "REQUEST_INVALID", "Invalid request", request);
+    @ExceptionHandler(MethodArgumentNotValidException.class)
+    ResponseEntity<ApiError> invalidBody(MethodArgumentNotValidException ex, HttpServletRequest request) {
+        var fields = ex.getBindingResult().getFieldErrors().stream()
+                .map(field -> new ApiError.FieldError(field.getField(), field.getCode(), field.getDefaultMessage()))
+                .distinct()
+                .sorted(Comparator.comparing(ApiError.FieldError::field).thenComparing(ApiError.FieldError::code))
+                .toList();
+        return validationError(fields, request);
+    }
+
+    @ExceptionHandler(ConstraintViolationException.class)
+    ResponseEntity<ApiError> invalidConstraints(ConstraintViolationException ex, HttpServletRequest request) {
+        var fields = ex.getConstraintViolations().stream()
+                .map(violation -> new ApiError.FieldError(violation.getPropertyPath().toString(),
+                        violation.getConstraintDescriptor().getAnnotation().annotationType().getSimpleName(),
+                        violation.getMessage()))
+                .sorted(Comparator.comparing(ApiError.FieldError::field).thenComparing(ApiError.FieldError::code))
+                .toList();
+        return validationError(fields, request);
+    }
+
+    @ExceptionHandler(HttpMessageNotReadableException.class)
+    ResponseEntity<ApiError> unreadableBody(HttpMessageNotReadableException ex, HttpServletRequest request) {
+        // Parser exception messages can contain submitted secrets; use a safe explanation instead.
+        return error(HttpStatus.BAD_REQUEST, "REQUEST_INVALID",
+                "Request body is missing, malformed, or contains unsupported fields", request);
+    }
+
+    @ExceptionHandler(MethodArgumentTypeMismatchException.class)
+    ResponseEntity<ApiError> invalidType(MethodArgumentTypeMismatchException ex, HttpServletRequest request) {
+        return validationError(List.of(new ApiError.FieldError(ex.getName(), "TypeMismatch",
+                "Value has an invalid type")), request);
+    }
+
+    @ExceptionHandler(MissingRequestHeaderException.class)
+    ResponseEntity<ApiError> missingHeader(MissingRequestHeaderException ex, HttpServletRequest request) {
+        return validationError(List.of(new ApiError.FieldError(ex.getHeaderName(), "NotBlank",
+                "Required request header is missing")), request);
+    }
+
+    @ExceptionHandler(MissingServletRequestParameterException.class)
+    ResponseEntity<ApiError> missingParameter(MissingServletRequestParameterException ex, HttpServletRequest request) {
+        return validationError(List.of(new ApiError.FieldError(ex.getParameterName(), "NotBlank",
+                "Required request parameter is missing")), request);
+    }
+
+    private ResponseEntity<ApiError> validationError(List<ApiError.FieldError> fields, HttpServletRequest request) {
+        String names = fields.stream().map(ApiError.FieldError::field).distinct().collect(Collectors.joining(", "));
+        String message = names.isEmpty() ? "Request validation failed" : "Validation failed for: " + names;
+        return ResponseEntity.badRequest().body(new ApiError(Instant.now(), 400, "REQUEST_INVALID",
+                message, request.getRequestURI(), fields));
     }
 
     @ExceptionHandler(AccessDeniedException.class)

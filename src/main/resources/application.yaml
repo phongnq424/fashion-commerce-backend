@@ -51,6 +51,7 @@ assets:
   public-base-url: ${ASSET_PUBLIC_BASE_URL:}
 
 auth:
+  registration-token-ttl: ${REGISTRATION_TOKEN_TTL:10m}
   otp:
     ttl: ${OTP_TTL:5m}
     resend-cooldown: ${OTP_RESEND_COOLDOWN:60s}
