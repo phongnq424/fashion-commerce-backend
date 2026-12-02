@@ -86,8 +86,12 @@ public class OrderService {
         Map<UUID, VariantOrderRow> variants = lockAndValidateVariants(snapshotItems);
         UUID orderId = UUID.randomUUID();
         String orderNumber = number("ORD");
+        Map<UUID, CheckoutShopSettings> shopSettings = orders.checkoutSettings(
+                snapshot.shops().stream().map(CheckoutShopSnapshot::shopId).toList());
+        boolean automatic = "PENDING_CONFIRMATION".equals(preparation.shopOrderStatus());
+        boolean anyAutoAccepted = automatic && shopSettings.values().stream().anyMatch(CheckoutShopSettings::autoAcceptOrders);
         NewOrder order = new NewOrder(orderId, orderNumber, buyerId, snapshot.currency(), snapshot.recipient(),
-                request.paymentMethod(), preparation.orderStatus(), snapshot.itemsSubtotalMinor(),
+                request.paymentMethod(), anyAutoAccepted ? "PROCESSING" : preparation.orderStatus(), snapshot.itemsSubtotalMinor(),
                 snapshot.shippingFeeMinor(), snapshot.discountTotalMinor(), snapshot.grandTotalMinor(),
                 request.buyerNote());
         orders.insertOrder(order);
@@ -99,7 +103,9 @@ public class OrderService {
             UUID shopOrderId = UUID.randomUUID();
             shopOrderIds.put(shop.shopId(), shopOrderId);
             shopOrders.add(new NewShopOrder(shopOrderId, orderId, shop.shopId(),
-                    orderNumber + "-S%02d".formatted(shopSequence++), preparation.shopOrderStatus(),
+                    orderNumber + "-S%02d".formatted(shopSequence++),
+                    automatic && shopSettings.getOrDefault(shop.shopId(), new CheckoutShopSettings(true, false))
+                            .autoAcceptOrders() ? "PROCESSING" : preparation.shopOrderStatus(),
                     shop.itemsSubtotalMinor(), shop.shippingFeeMinor(), shop.discountMinor(),
                     shop.totalMinor(), buyerId));
         }
@@ -120,7 +126,7 @@ public class OrderService {
             return new NewOrderItem(UUID.randomUUID(), shopOrderIds.get(value.shopId()), orderId, buyerId,
                     value.shopId(), item.productId(), item.variantId(), item.sellerSku(), item.productName(),
                     item.options(), item.unitPriceMinor(), item.quantity(), discount,
-                    Math.subtractExact(item.lineSubtotalMinor(), discount));
+                    Math.subtractExact(item.lineSubtotalMinor(), discount), item.imageKey());
         }).toList();
         orders.insertOrderItems(orderItems);
         if (!snapshot.appliedVouchers().isEmpty()) {
@@ -279,7 +285,9 @@ public class OrderService {
 
     private PaymentContext context(UUID buyerId, CheckoutSnapshotRow snapshot, String returnUrl, Instant now) {
         return new PaymentContext(buyerId, snapshot.id(), snapshot.grandTotalMinor(), snapshot.currency(),
-                returnUrl == null || returnUrl.isBlank() ? null : returnUrl.strip(), now);
+                returnUrl == null || returnUrl.isBlank() ? null : returnUrl.strip(), now,
+                orders.checkoutSettings(snapshot.shops().stream().map(CheckoutShopSnapshot::shopId).toList())
+                        .values().stream().allMatch(CheckoutShopSettings::allowCod));
     }
 
     private OrderResponse requiredOrder(UUID buyerId, UUID orderId) {

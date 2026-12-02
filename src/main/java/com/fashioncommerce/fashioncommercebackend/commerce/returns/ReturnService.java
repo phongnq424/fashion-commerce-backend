@@ -87,7 +87,7 @@ public class ReturnService {
         UUID returnId = returns.create(order, request, items);
         notifications.create(returns.shopOwner(order.shopId()), "RETURN_REQUESTED", "Có yêu cầu trả hàng mới",
                 "Buyer đã gửi một yêu cầu trả hàng cần shop xem xét.",
-                Map.of("returnId", returnId.toString(), "status", "REQUESTED"));
+                Map.of("returnId", returnId.toString(), "shopId", order.shopId().toString(), "status", "REQUESTED"));
         return buyerDetail(buyerId, returnId);
     }
 
@@ -115,7 +115,7 @@ public class ReturnService {
         requireStatus(state, "REQUESTED", "RETURN_NOT_CANCELLABLE");
         returns.transition(state, "CANCELLED", buyerId, "Cancelled by buyer", Instant.now());
         notifications.create(returns.shopOwner(state.shopId()), "RETURN_CANCELLED", "Yêu cầu trả hàng đã hủy",
-                "Buyer đã hủy yêu cầu trả hàng.", Map.of("returnId", returnId.toString(), "status", "CANCELLED"));
+                "Buyer đã hủy yêu cầu trả hàng.", Map.of("returnId", returnId.toString(), "shopId", state.shopId().toString(), "status", "CANCELLED"));
         return buyerDetail(buyerId, returnId);
     }
 
@@ -140,12 +140,13 @@ public class ReturnService {
         returns.dispatch(state, request, buyerId, shippedAt);
         notifications.create(returns.shopOwner(state.shopId()), "RETURN_DISPATCHED", "Hàng trả đang được gửi",
                 "Buyer đã bàn giao hàng trả cho đơn vị vận chuyển.",
-                Map.of("returnId", returnId.toString(), "status", "RETURNING"));
+                Map.of("returnId", returnId.toString(), "shopId", state.shopId().toString(), "status", "RETURNING"));
         return buyerDetail(buyerId, returnId);
     }
 
     @Transactional(readOnly = true)
-    @PreAuthorize("@shopAuthorization.hasPermission(authentication, #shopId, 'shop.returns.respond')")
+    @PreAuthorize("@shopAuthorization.hasPermission(authentication, #shopId, 'shop.returns.respond') or "
+            + "@shopAuthorization.hasPermission(authentication, #shopId, 'shop.refunds.manage')")
     public SliceResponse<ReturnSummaryResponse> shopList(UUID shopId, int limit, int offset) {
         validatePage(limit, offset);
         List<ReturnSummaryResponse> rows = returns.shopSummaries(shopId, limit + 1, offset);
@@ -153,7 +154,8 @@ public class ReturnService {
     }
 
     @Transactional(readOnly = true)
-    @PreAuthorize("@shopAuthorization.hasPermission(authentication, #shopId, 'shop.returns.respond')")
+    @PreAuthorize("@shopAuthorization.hasPermission(authentication, #shopId, 'shop.returns.respond') or "
+            + "@shopAuthorization.hasPermission(authentication, #shopId, 'shop.refunds.manage')")
     public ReturnResponse shopDetail(UUID shopId, UUID returnId) {
         return returns.detailForShop(shopId, returnId).orElseThrow(ReturnService::notFound);
     }

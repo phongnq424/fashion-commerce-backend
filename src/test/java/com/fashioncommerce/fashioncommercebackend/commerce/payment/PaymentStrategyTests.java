@@ -25,6 +25,13 @@ class PaymentStrategyTests {
     }
 
     @Test
+    void codCannotBeSelectedWhenAnyShopDisablesIt() {
+        var disabled = new PaymentMethodStrategy.PaymentContext(context.buyerId(), context.checkoutSnapshotId(),
+                context.amountMinor(), context.currency(), null, context.now(), false);
+        assertThat(new CodPaymentStrategy().availability(disabled).available()).isFalse();
+    }
+
+    @Test
     void configuredGatewayStaysUnavailableUntilClientIsImplemented() {
         var configuration = new PaymentProperties.Gateway(true, "merchant", "api-key", "secret");
         var strategy = new DeferredGatewayPaymentStrategy(PaymentMethod.MOMO, "Ví MoMo", configuration);

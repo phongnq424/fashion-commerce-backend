@@ -2,6 +2,7 @@ package com.fashioncommerce.fashioncommercebackend;
 
 import com.fashioncommerce.fashioncommercebackend.auth.dto.*;
 import com.fashioncommerce.fashioncommercebackend.auth.otp.RegistrationOtpService;
+import com.fashioncommerce.fashioncommercebackend.auth.otp.RegistrationTokenService;
 import com.fashioncommerce.fashioncommercebackend.auth.service.*;
 import com.fashioncommerce.fashioncommercebackend.authorization.repository.AuthorizationRepository;
 import com.fashioncommerce.fashioncommercebackend.authorization.service.*;
@@ -47,6 +48,7 @@ class FashionCommerceBackendApplicationTests {
     private static final AtomicInteger PHONE_SEQUENCE = new AtomicInteger(10_000_000);
     @Autowired AuthenticationService auth;
     @org.springframework.test.context.bean.override.mockito.MockitoBean RegistrationOtpService registrationOtps;
+    @org.springframework.test.context.bean.override.mockito.MockitoBean RegistrationTokenService registrationTokens;
     @Autowired AuthorizationRepository authorization;
     @Autowired PlatformAuthorizationService platform;
     @Autowired ShopAuthorizationService shops;
@@ -60,6 +62,10 @@ class FashionCommerceBackendApplicationTests {
     @Autowired PlatformTransactionManager transactions;
     @Autowired ProductRepository products;
     @Autowired CommerceRepository commerce;
+    @Autowired com.fashioncommerce.fashioncommercebackend.commerce.service.OrderService orderService;
+    @Autowired com.fashioncommerce.fashioncommercebackend.commerce.repository.OrderRepository orderRepository;
+    @Autowired com.fashioncommerce.fashioncommercebackend.commerce.repository.ShopOrderRepository fulfillment;
+    @Autowired com.fashioncommerce.fashioncommercebackend.shop.repository.ShopRepository shopProfiles;
 
     @DynamicPropertySource static void key(DynamicPropertyRegistry properties) {
         byte[] bytes = new byte[32]; new SecureRandom().nextBytes(bytes);
@@ -67,7 +73,13 @@ class FashionCommerceBackendApplicationTests {
         properties.add("security.jwt.secret-base64", () -> secret);
     }
     private RegisterRequest registration(String email) {
-        return new RegisterRequest(email, "09" + PHONE_SEQUENCE.getAndIncrement(), "StrongPassword123", "Integration User", "123456");
+        String proof = Base64.getUrlEncoder().withoutPadding().encodeToString(UUID.randomUUID().toString().substring(0, 32).getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+        org.mockito.Mockito.when(registrationTokens.withVerifiedEmail(org.mockito.ArgumentMatchers.eq(proof), org.mockito.ArgumentMatchers.any()))
+                .thenAnswer(invocation -> {
+                    java.util.function.Function<String, ?> action = invocation.getArgument(1);
+                    return action.apply(AuthenticationService.normalizeEmail(email));
+                });
+        return new RegisterRequest(proof, "09" + PHONE_SEQUENCE.getAndIncrement(), "StrongPassword123", "Integration User");
     }
     private UserResponse newUser() { return auth.register(registration("it-" + UUID.randomUUID() + "@example.com")); }
     private TokenResponse login(UserResponse user) { return auth.login(new LoginRequest(user.email(), "StrongPassword123")); }
@@ -77,7 +89,7 @@ class FashionCommerceBackendApplicationTests {
     }
 
     @Test void contextLoadsWithAllMigrationsAndValidatedEntityMappings() {
-        assertThat(jdbc.queryForObject("select count(*) from flyway_schema_history where success and version in ('1','1.1','2','3','4','5','6','7','8','9','10','11','12','13','14','15','16','17','18','19','20','21','22','23','24')", Integer.class)).isEqualTo(25);
+        assertThat(jdbc.queryForObject("select count(*) from flyway_schema_history where success and version in ('1','1.1','2','3','4','5','6','7','8','9','10','11','12','13','14','15','16','17','18','19','20','21','22','23','24','25')", Integer.class)).isEqualTo(26);
     }
     @Test void registrationPersistsCredentialCustomerAndVerifiedEmail() {
         UserResponse user = newUser();
@@ -219,6 +231,84 @@ class FashionCommerceBackendApplicationTests {
                 null, null, false, false, ProductSort.NEWEST);
         assertThat(products.activeProducts(filter, null, 2)).extracting(entry -> entry.product().id())
                 .contains(productId);
+        var clear = new tools.jackson.databind.ObjectMapper().readValue(
+                "{\"expectedVersion\":2,\"material\":null}", UpdateProductRequest.class);
+        assertThat(products.update(productId, clear)).isTrue();
+        assertThat(products.response(productId).material()).isNull();
+        assertThat(products.response(productId).name()).isEqualTo("Updated Shirt");
+    }
+
+    @Test void codSettingsAutomaticAcceptanceAndHistoricalOrderMediaUsePostgresSchema() {
+        UserResponse buyer = newUser();
+        UUID shopId = newShop();
+        jdbc.update("insert into shop_settings(shop_id,allow_cod,auto_accept_orders) values(?,false,true) "
+                + "on conflict(shop_id) do update set allow_cod=false,auto_accept_orders=true", shopId);
+        String sku = "CONTRACT-" + productIdSuffix();
+        String image = "https://cdn.example/original-shirt.jpg";
+        var create = new CreateProductRequest(UUID.fromString("10000000-0000-0000-0000-000000000001"),
+                null, sku, "Contract Shirt", "Order snapshot test", null, null, Gender.UNISEX, null, null,
+                List.of(), List.of(new VariantRequest(sku, null, Map.of(), 199_000, null, 250,
+                null, null, null, 10, 0)), List.of(new ImageRequest(image, "Main", 0, true, null)));
+        UUID productId = products.create(buyer.id(), shopId, create, "contract-" + productIdSuffix());
+        assertThat(products.publish(productId, 0)).isTrue();
+        UUID variantId = products.response(productId).variants().getFirst().id();
+        var cart = commerce.ensureCart(buyer.id());
+        commerce.insertCartItem(cart.id(), variantId, 1);
+        UUID cartItemId = commerce.cartItems(cart.id()).getFirst().id();
+        var recipient = new RecipientSnapshot("Buyer", "0901234567", "1 Main Street", null,
+                "Ward", null, "HCM", null, null, "VN");
+        var item = new CheckoutItemSnapshot(cartItemId, variantId, productId, "Contract Shirt", sku,
+                Map.of(), image, image, 199_000, 1, 199_000);
+        var shop = new CheckoutShopSnapshot(shopId, "IT Shop", "shop", 199_000, 30_000, 0, 229_000, List.of(item));
+        UUID snapshotId = commerce.createCheckoutSnapshot(buyer.id(), cart.id(), cart.version(), recipient,
+                List.of(shop), List.of(), 199_000, 30_000, 0, 229_000, Instant.now().plusSeconds(900));
+        var previous = org.springframework.security.core.context.SecurityContextHolder.getContext();
+        var context = org.springframework.security.core.context.SecurityContextHolder.createEmptyContext();
+        context.setAuthentication(identity(buyer));
+        org.springframework.security.core.context.SecurityContextHolder.setContext(context);
+        try {
+            assertThat(orderService.paymentMethods(buyer.id(), snapshotId)).filteredOn(method -> method.code() == PaymentMethod.COD)
+                    .singleElement().satisfies(method -> assertThat(method.available()).isFalse());
+            jdbc.update("update shop_settings set allow_cod=true where shop_id=?", shopId);
+            var order = orderService.place(buyer.id(), "contract-" + UUID.randomUUID(),
+                    new PlaceOrderRequest(snapshotId, PaymentMethod.COD, null, null));
+            assertThat(order.status()).isEqualTo("PROCESSING");
+            assertThat(order.shops().getFirst().status()).isEqualTo("PROCESSING");
+            assertThat(order.shops().getFirst().items().getFirst().imageUrl()).isEqualTo(image);
+            jdbc.update("delete from product_images where product_id=?", productId);
+            assertThat(orderRepository.order(buyer.id(), order.id()).orElseThrow().shops().getFirst()
+                    .items().getFirst().imageUrl()).isEqualTo(image);
+            UUID shopOrderId = order.shops().getFirst().id();
+            jdbc.update("update shop_orders set status='READY_TO_SHIP' where id=?", shopOrderId);
+            Instant eta = Instant.now().plusSeconds(172800).truncatedTo(java.time.temporal.ChronoUnit.MICROS);
+            fulfillment.dispatch(fulfillment.forUpdate(shopId, shopOrderId).orElseThrow(),
+                    new com.fashioncommerce.fashioncommercebackend.commerce.repository.ShopOrderRepository.OriginConfiguration(
+                            "GHN", Map.of("addressLine1", "Pickup")), recipient, null, "TRACK-123", eta, buyer.id(), Instant.now());
+            var shipment = orderRepository.order(buyer.id(), order.id()).orElseThrow().shops().getFirst().shipment();
+            assertThat(shipment.trackingNumber()).isEqualTo("TRACK-123");
+            assertThat(shipment.estimatedDeliveryAt()).isEqualTo(eta);
+        } finally {
+            org.springframework.security.core.context.SecurityContextHolder.setContext(previous);
+        }
+    }
+
+    @Test void editingShopPickupUpdatesItsConfiguredCarrierOrigin() {
+        UUID shopId = newShop(), addressId = UUID.randomUUID();
+        jdbc.update("""
+                insert into shop_pickup_addresses(id,shop_id,contact_name,contact_phone,province_name,ward_name,address_detail,is_default_pickup)
+                values(?,?,'Shop','0901234567','Old province','Old ward','Old street',true)
+                """, addressId, shopId);
+        jdbc.update("insert into shop_shipping_configs(shop_id,provider_id,pickup_address_id) "
+                + "select ?,id,? from shipping_providers where code='GHN'", shopId, addressId);
+        var request = new tools.jackson.databind.ObjectMapper().readValue("""
+                {"pickupAddress":{"contactName":"Shop","contactPhone":"0901234567","addressLine1":"New street",
+                "ward":"New ward","province":"New province","countryCode":"VN"}}
+                """, com.fashioncommerce.fashioncommercebackend.shop.dto.ShopDtos.UpdateRequest.class);
+        shopProfiles.update(shopId, request);
+        assertThat(shopProfiles.shippingProviders(shopId)).singleElement()
+                .satisfies(provider -> assertThat(provider.enabled()).isTrue());
+        assertThat(fulfillment.origin(shopId, "GHN").snapshot()).containsEntry("addressDetail", "New street")
+                .containsEntry("provinceName", "New province").containsEntry("wardName", "New ward");
     }
 
     @Test void cartAddressAndCheckoutSnapshotUsePostgresSchema() {

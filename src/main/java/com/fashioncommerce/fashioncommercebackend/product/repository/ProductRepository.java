@@ -317,19 +317,34 @@ public class ProductRepository {
     }
 
     public boolean update(UUID productId, UpdateProductRequest request) {
-        return jdbc.update("""
-                update products set category_id=coalesce(?,category_id), brand_id=coalesce(?,brand_id),
-                    seller_product_code=coalesce(?,seller_product_code), name=coalesce(?,name),
-                    description=coalesce(?,description), material=coalesce(?,material),
-                    fit_type=coalesce(?,fit_type), target_gender=coalesce(?,target_gender),
-                    care_instructions=coalesce(?,care_instructions), size_chart=coalesce(?::jsonb,size_chart),
-                    version=version+1
-                where id=? and version=?
-                """, request.categoryId(), request.brandId(), nullable(request.sellerProductCode()),
-                nullable(request.name()), nullable(request.description()), nullable(request.material()),
-                nullable(request.fitType()), request.targetGender() == null ? null : request.targetGender().name(),
-                nullable(request.careInstructions()), request.sizeChart() == null ? null : json(request.sizeChart()),
-                productId, request.expectedVersion()) == 1;
+        List<String> assignments = new ArrayList<>();
+        List<Object> args = new ArrayList<>();
+        Map<String, String> columns = Map.of("categoryId", "category_id", "brandId", "brand_id",
+                "sellerProductCode", "seller_product_code", "name", "name", "description", "description",
+                "material", "material", "fitType", "fit_type", "targetGender", "target_gender",
+                "careInstructions", "care_instructions", "sizeChart", "size_chart");
+        for (String field : columns.keySet()) {
+            if (!request.supplied(field)) continue;
+            Object value = switch (field) {
+                case "categoryId" -> request.categoryId();
+                case "brandId" -> request.brandId();
+                case "sellerProductCode" -> nullable(request.sellerProductCode());
+                case "name" -> nullable(request.name());
+                case "description" -> nullable(request.description());
+                case "material" -> nullable(request.material());
+                case "fitType" -> nullable(request.fitType());
+                case "targetGender" -> request.targetGender() == null ? null : request.targetGender().name();
+                case "careInstructions" -> nullable(request.careInstructions());
+                case "sizeChart" -> request.sizeChart() == null ? null : json(request.sizeChart());
+                default -> throw new IllegalArgumentException("Unknown product field");
+            };
+            assignments.add(columns.get(field) + (field.equals("sizeChart") ? "=?::jsonb" : "=?"));
+            args.add(value);
+        }
+        args.add(productId);
+        args.add(request.expectedVersion());
+        return jdbc.update("update products set " + String.join(",", assignments)
+                + ",version=version+1 where id=? and version=?", args.toArray()) == 1;
     }
 
     public boolean bumpVersion(UUID productId, long expectedVersion) {

@@ -60,14 +60,16 @@ public class ProductService {
     }
 
     @Transactional(readOnly = true)
-    @PreAuthorize("@shopAuthorization.hasPermission(authentication, #shopId, 'shop.product.read')")
+    @PreAuthorize("@shopAuthorization.hasPermission(authentication, #shopId, 'shop.product.read') or "
+            + "@shopAuthorization.hasPermission(authentication, #shopId, 'shop.inventory.read')")
     public SliceResponse<ShopProductSummaryResponse> shopProducts(UUID shopId, int limit, int offset) {
         validatePage(limit, offset);
         return slice(products.shopProducts(shopId, limit + 1, offset), limit, offset);
     }
 
     @Transactional(readOnly = true)
-    @PreAuthorize("@shopAuthorization.hasPermission(authentication, #shopId, 'shop.product.read')")
+    @PreAuthorize("@shopAuthorization.hasPermission(authentication, #shopId, 'shop.product.read') or "
+            + "@shopAuthorization.hasPermission(authentication, #shopId, 'shop.inventory.read')")
     public ProductResponse shopProduct(UUID shopId, UUID productId) {
         ProductRow row = required(productId);
         if (!row.shopId().equals(shopId)) throw notFound();

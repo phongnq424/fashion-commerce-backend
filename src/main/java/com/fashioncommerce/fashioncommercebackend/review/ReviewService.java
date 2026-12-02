@@ -25,8 +25,16 @@ public class ReviewService {
 
     @Transactional(readOnly = true)
     public ProductReviewsResponse productReviews(UUID productId, int limit, int offset) {
+        return productReviews(productId, null, limit, offset);
+    }
+
+    @Transactional(readOnly = true)
+    public ProductReviewsResponse productReviews(UUID productId, Integer rating, int limit, int offset) {
         validatePage(limit, offset);
-        List<ReviewResponse> rows = reviews.publicReviews(productId, limit + 1, offset);
+        if (rating != null && (rating < 1 || rating > 5)) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "REVIEW_RATING_FILTER_INVALID", "Rating must be between 1 and 5");
+        }
+        List<ReviewResponse> rows = reviews.publicReviews(productId, rating, limit + 1, offset);
         boolean hasMore = rows.size() > limit;
         return new ProductReviewsResponse(reviews.summary(productId),
                 hasMore ? rows.subList(0, limit) : rows, limit, offset, hasMore);
@@ -46,6 +54,12 @@ public class ReviewService {
         boolean hasMore = rows.size() > limit;
         return new ShopReviewsResponse(shopId, reviews.shopSummary(shopId),
                 hasMore ? rows.subList(0, limit) : rows, rating, limit, offset, hasMore);
+    }
+
+    @Transactional(readOnly = true)
+    @PreAuthorize("@platformAuthorization.hasOwnPermission(authentication, 'review.manage_own', #buyerId)")
+    public List<ReviewResponse> ownForOrder(UUID buyerId, UUID orderId) {
+        return reviews.ownForOrder(buyerId, orderId);
     }
 
     @Transactional
@@ -77,10 +91,12 @@ public class ReviewService {
             throw new ApiException(HttpStatus.CONFLICT, "REVIEW_NOT_REPLYABLE", "Review is not replyable");
         }
         reviews.reply(reviewId, request.reply());
+        ReviewResponse response = reviews.review(reviewId).orElseThrow(ReviewService::notFound);
         notifications.create(review.buyerId(), "REVIEW_SELLER_REPLIED", "Shop đã phản hồi đánh giá",
                 "Shop đã phản hồi đánh giá sản phẩm của bạn.", Map.of(
-                        "reviewId", reviewId.toString(), "shopId", shopId.toString()));
-        return reviews.review(reviewId).orElseThrow(ReviewService::notFound);
+                        "reviewId", reviewId.toString(), "shopId", shopId.toString(),
+                        "productId", response.productId().toString()));
+        return response;
     }
 
     private static void validatePage(int limit, int offset) {

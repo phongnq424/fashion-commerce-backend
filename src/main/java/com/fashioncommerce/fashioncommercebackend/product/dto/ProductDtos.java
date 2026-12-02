@@ -61,22 +61,99 @@ public final class ProductDtos {
             @NotEmpty @Size(max = 500) List<@Valid VariantRequest> variants,
             @NotEmpty @Size(max = 30) List<@Valid ImageRequest> images) { }
 
-    public record UpdateProductRequest(
-            @NotNull @PositiveOrZero Long expectedVersion,
-            UUID categoryId,
-            UUID brandId,
-            @Size(max = 80) String sellerProductCode,
-            @Size(min = 1, max = 240) String name,
-            @Size(min = 1, max = 20_000) String description,
-            @Size(max = 160) String material,
-            @Size(max = 80) String fitType,
-            Gender targetGender,
-            @Size(max = 5000) String careInstructions,
-            Map<String, Object> sizeChart) {
-        public boolean empty() {
-            return categoryId == null && brandId == null && sellerProductCode == null && name == null
-                    && description == null && material == null && fitType == null && targetGender == null
-                    && careInstructions == null && sizeChart == null;
+    public static final class UpdateProductRequest {
+        private final java.util.Set<String> suppliedFields = new java.util.HashSet<>();
+        @NotNull @PositiveOrZero
+        private Long expectedVersion;
+
+        private UUID categoryId;
+
+        private UUID brandId;
+        @Size(max = 80)
+        private String sellerProductCode;
+        @Size(min = 1, max = 240)
+        private String name;
+        @Size(min = 1, max = 20_000)
+        private String description;
+        @Size(max = 160)
+        private String material;
+        @Size(max = 80)
+        private String fitType;
+
+        private Gender targetGender;
+        @Size(max = 5000)
+        private String careInstructions;
+
+        private Map<String, Object> sizeChart;
+
+        @com.fasterxml.jackson.annotation.JsonCreator
+        public UpdateProductRequest() { }
+        @com.fasterxml.jackson.annotation.JsonCreator(mode = com.fasterxml.jackson.annotation.JsonCreator.Mode.DISABLED)
+        public UpdateProductRequest(Long expectedVersion, UUID categoryId, UUID brandId, String sellerProductCode, String name, String description, String material, String fitType, Gender targetGender, String careInstructions, Map<String, Object> sizeChart) {
+            this.expectedVersion = expectedVersion;
+            if (expectedVersion != null) suppliedFields.add("expectedVersion");
+            this.categoryId = categoryId;
+            if (categoryId != null) suppliedFields.add("categoryId");
+            this.brandId = brandId;
+            if (brandId != null) suppliedFields.add("brandId");
+            this.sellerProductCode = sellerProductCode;
+            if (sellerProductCode != null) suppliedFields.add("sellerProductCode");
+            this.name = name;
+            if (name != null) suppliedFields.add("name");
+            this.description = description;
+            if (description != null) suppliedFields.add("description");
+            this.material = material;
+            if (material != null) suppliedFields.add("material");
+            this.fitType = fitType;
+            if (fitType != null) suppliedFields.add("fitType");
+            this.targetGender = targetGender;
+            if (targetGender != null) suppliedFields.add("targetGender");
+            this.careInstructions = careInstructions;
+            if (careInstructions != null) suppliedFields.add("careInstructions");
+            this.sizeChart = sizeChart;
+            if (sizeChart != null) suppliedFields.add("sizeChart");
+        }
+        public Long expectedVersion() { return expectedVersion; }
+        @com.fasterxml.jackson.annotation.JsonSetter(value = "expectedVersion", nulls = com.fasterxml.jackson.annotation.Nulls.SET)
+        public void setExpectedVersion(Long value) { suppliedFields.add("expectedVersion"); this.expectedVersion = value; }
+        public UUID categoryId() { return categoryId; }
+        @com.fasterxml.jackson.annotation.JsonSetter(value = "categoryId", nulls = com.fasterxml.jackson.annotation.Nulls.SET)
+        public void setCategoryId(UUID value) { suppliedFields.add("categoryId"); this.categoryId = value; }
+        public UUID brandId() { return brandId; }
+        @com.fasterxml.jackson.annotation.JsonSetter(value = "brandId", nulls = com.fasterxml.jackson.annotation.Nulls.SET)
+        public void setBrandId(UUID value) { suppliedFields.add("brandId"); this.brandId = value; }
+        public String sellerProductCode() { return sellerProductCode; }
+        @com.fasterxml.jackson.annotation.JsonSetter(value = "sellerProductCode", nulls = com.fasterxml.jackson.annotation.Nulls.SET)
+        public void setSellerProductCode(String value) { suppliedFields.add("sellerProductCode"); this.sellerProductCode = value; }
+        public String name() { return name; }
+        @com.fasterxml.jackson.annotation.JsonSetter(value = "name", nulls = com.fasterxml.jackson.annotation.Nulls.SET)
+        public void setName(String value) { suppliedFields.add("name"); this.name = value; }
+        public String description() { return description; }
+        @com.fasterxml.jackson.annotation.JsonSetter(value = "description", nulls = com.fasterxml.jackson.annotation.Nulls.SET)
+        public void setDescription(String value) { suppliedFields.add("description"); this.description = value; }
+        public String material() { return material; }
+        @com.fasterxml.jackson.annotation.JsonSetter(value = "material", nulls = com.fasterxml.jackson.annotation.Nulls.SET)
+        public void setMaterial(String value) { suppliedFields.add("material"); this.material = value; }
+        public String fitType() { return fitType; }
+        @com.fasterxml.jackson.annotation.JsonSetter(value = "fitType", nulls = com.fasterxml.jackson.annotation.Nulls.SET)
+        public void setFitType(String value) { suppliedFields.add("fitType"); this.fitType = value; }
+        public Gender targetGender() { return targetGender; }
+        @com.fasterxml.jackson.annotation.JsonSetter(value = "targetGender", nulls = com.fasterxml.jackson.annotation.Nulls.SET)
+        public void setTargetGender(Gender value) { suppliedFields.add("targetGender"); this.targetGender = value; }
+        public String careInstructions() { return careInstructions; }
+        @com.fasterxml.jackson.annotation.JsonSetter(value = "careInstructions", nulls = com.fasterxml.jackson.annotation.Nulls.SET)
+        public void setCareInstructions(String value) { suppliedFields.add("careInstructions"); this.careInstructions = value; }
+        public Map<String, Object> sizeChart() { return sizeChart; }
+        @com.fasterxml.jackson.annotation.JsonSetter(value = "sizeChart", nulls = com.fasterxml.jackson.annotation.Nulls.SET)
+        public void setSizeChart(Map<String, Object> value) { suppliedFields.add("sizeChart"); this.sizeChart = value; }
+        public boolean supplied(String field) { return suppliedFields.contains(field); }
+        public boolean empty() { return suppliedFields.stream().noneMatch(field -> !field.equals("expectedVersion")); }
+        @AssertTrue(message = "Required fields cannot be cleared")
+        public boolean isRequiredFieldsValid() {
+            return (!supplied("categoryId") || categoryId != null)
+                    && (!supplied("name") || name != null)
+                    && (!supplied("description") || description != null)
+                    && (!supplied("targetGender") || targetGender != null);
         }
     }
 

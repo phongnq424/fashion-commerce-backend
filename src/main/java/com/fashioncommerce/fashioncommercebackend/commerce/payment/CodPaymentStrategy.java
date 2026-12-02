@@ -12,7 +12,9 @@ public class CodPaymentStrategy implements PaymentMethodStrategy {
     @Override
     public PaymentMethodResponse availability(PaymentContext context) {
         return new PaymentMethodResponse(method(), "Thanh toán khi nhận hàng", "COD",
-                true, true, PaymentMethodStatus.AVAILABLE, null);
+                true, context.codAllowed(), context.codAllowed() ? PaymentMethodStatus.AVAILABLE
+                        : PaymentMethodStatus.TEMPORARILY_UNAVAILABLE,
+                context.codAllowed() ? null : "One or more shops do not accept COD");
     }
 
     @Override

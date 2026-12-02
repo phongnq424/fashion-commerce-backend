@@ -149,13 +149,15 @@ public class ReturnRepository {
     public Optional<ReturnResponse> detailForShop(UUID shopId,UUID id){return detail("so.shop_id=?",shopId,id);}
     private Optional<ReturnResponse> detail(String owner,UUID ownerId,UUID id){
         var base=jdbc.query("""
-            select rr.*,so.shop_id,so.shop_order_number,sh.carrier_code,sh.tracking_number from return_requests rr
+            select rr.*,so.shop_id,so.shop_order_number,sh.carrier_code,sh.tracking_number,o.payment_method,
+                (select c.status from cod_collections c where c.shop_order_id=so.id) cod_status,u.display_name buyer_name
+            from return_requests rr join orders o on o.id=rr.order_id join users u on u.id=rr.buyer_id
             join shop_orders so on so.id=rr.shop_order_id left join return_shipments sh on sh.return_request_id=rr.id
             where rr.id=? and """+owner,(rs,n)->new DetailRow(rs.getObject("id",UUID.class),rs.getObject("order_id",UUID.class),
             rs.getObject("shop_order_id",UUID.class),rs.getString("shop_order_number"),rs.getObject("shop_id",UUID.class),
             rs.getObject("buyer_id",UUID.class),rs.getString("reason_code"),rs.getString("description"),strings(rs.getString("evidence_keys")),
             rs.getString("status"),rs.getString("decision_note"),instant(rs,"created_at"),nullableInstant(rs,"dispatched_at"),
-            nullableInstant(rs,"received_at"),rs.getString("carrier_code"),rs.getString("tracking_number")),id,ownerId).stream().findFirst();
+            nullableInstant(rs,"received_at"),rs.getString("carrier_code"),rs.getString("tracking_number"),rs.getString("payment_method"),rs.getString("cod_status"),rs.getString("buyer_name")),id,ownerId).stream().findFirst();
         return base.map(b->{List<ReturnItemResponse> items=items(id);long total=items.stream().mapToLong(ReturnItemResponse::requestedRefundMinor).sum();
             return b.response(items,total,refund(id).orElse(null),events(id));});}
     private List<ReturnItemResponse> items(UUID id){return jdbc.query("""
@@ -180,5 +182,5 @@ public class ReturnRepository {
     public record NewReturnItem(UUID orderItemId,int quantity,long refundMinor){}
     public record ReturnState(UUID id,UUID orderId,UUID shopOrderId,UUID shopId,UUID buyerId,String status,long version,String paymentMethod,UUID paymentId,String paymentStatus,String codStatus){}
     private record StockRow(UUID itemId,UUID variantId,UUID shopId,int quantity,int onHand){}
-    private record DetailRow(UUID id,UUID orderId,UUID shopOrderId,String number,UUID shopId,UUID buyerId,String reason,String description,List<String> evidence,String status,String decision,Instant created,Instant dispatched,Instant received,String carrier,String tracking){ReturnResponse response(List<ReturnItemResponse> items,long total,RefundResponse refund,List<ReturnEventResponse> events){return new ReturnResponse(id,orderId,shopOrderId,number,shopId,buyerId,reason,description,evidence,status,decision,created,dispatched,received,carrier,tracking,items,total,refund,events);}}
+    private record DetailRow(UUID id,UUID orderId,UUID shopOrderId,String number,UUID shopId,UUID buyerId,String reason,String description,List<String> evidence,String status,String decision,Instant created,Instant dispatched,Instant received,String carrier,String tracking,String paymentMethod,String codStatus,String buyerName){ReturnResponse response(List<ReturnItemResponse> items,long total,RefundResponse refund,List<ReturnEventResponse> events){return new ReturnResponse(id,orderId,shopOrderId,number,shopId,buyerId,reason,description,evidence,status,decision,created,dispatched,received,carrier,tracking,items,total,refund,events,paymentMethod,codStatus,buyerName);}}
 }

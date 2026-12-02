@@ -87,6 +87,26 @@ class ReviewServiceTests {
     }
 
     @Test
+    void productRatingFilterKeepsServerTotalsAndLoadsPastTheFirstHundred() {
+        var summary = new ReviewSummaryResponse(150, 4.4, Map.of(5, 120L, 4, 30L));
+        when(reviews.publicReviews(productId, 5, 6, 100)).thenReturn(List.of(response(null)));
+        when(reviews.summary(productId)).thenReturn(summary);
+        var result = service.productReviews(productId, 5, 5, 100);
+        assertThat(result.summary().breakdown()).containsEntry(5, 120L);
+        assertThat(result.summary().count()).isEqualTo(150);
+        assertThat(result.items()).hasSize(1);
+        verify(reviews).publicReviews(productId, 5, 6, 100);
+    }
+
+    @Test
+    void ownOrderReviewsComeFromTheServerAndAreScopedToBuyerAndOrder() {
+        UUID orderId = UUID.randomUUID();
+        when(reviews.ownForOrder(buyerId, orderId)).thenReturn(List.of(response(null)));
+        assertThat(service.ownForOrder(buyerId, orderId)).hasSize(1);
+        verify(reviews).ownForOrder(buyerId, orderId);
+    }
+
+    @Test
     void publicShopReviewsRejectInvalidRatingBeforeQueryingTheShop() {
         assertThatThrownBy(() -> service.shopReviews(shopId, 6, 20, 0))
                 .isInstanceOfSatisfying(ApiException.class,

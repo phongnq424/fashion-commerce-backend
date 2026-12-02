@@ -17,10 +17,16 @@ import java.util.*;
 public class OrderRepository {
     private final JdbcTemplate jdbc;
     private final ObjectMapper mapper;
+    private final com.fashioncommerce.fashioncommercebackend.common.asset.AssetUrlResolver assetUrls;
+    private final ShopOrderRepository shipments;
 
-    public OrderRepository(JdbcTemplate jdbc, ObjectMapper mapper) {
+    public OrderRepository(JdbcTemplate jdbc, ObjectMapper mapper,
+                           com.fashioncommerce.fashioncommercebackend.common.asset.AssetUrlResolver assetUrls,
+                           ShopOrderRepository shipments) {
         this.jdbc = jdbc;
         this.mapper = mapper;
+        this.assetUrls = assetUrls;
+        this.shipments = shipments;
     }
 
     public IdempotencyRow claimIdempotency(UUID buyerId, String key, String requestHash) {
@@ -58,6 +64,19 @@ public class OrderRepository {
                 this::mapVariant, variantIds.toArray());
     }
 
+    public record CheckoutShopSettings(boolean allowCod, boolean autoAcceptOrders) { }
+
+    public Map<UUID, CheckoutShopSettings> checkoutSettings(Collection<UUID> shopIds) {
+        if (shopIds.isEmpty()) return Map.of();
+        String placeholders = String.join(",", Collections.nCopies(shopIds.size(), "?"));
+        Map<UUID, CheckoutShopSettings> result = new HashMap<>();
+        jdbc.query("select shop_id,allow_cod,auto_accept_orders from shop_settings where shop_id in ("
+                + placeholders + ")", (org.springframework.jdbc.core.RowCallbackHandler) rs ->
+                result.put(rs.getObject("shop_id", UUID.class), new CheckoutShopSettings(
+                        rs.getBoolean("allow_cod"), rs.getBoolean("auto_accept_orders"))), shopIds.toArray());
+        return result;
+    }
+
     public void insertOrder(NewOrder order) {
         jdbc.update("""
                 insert into orders
@@ -79,6 +98,8 @@ public class OrderRepository {
                 """, shops.stream().map(shop -> new Object[]{shop.id(), shop.orderId(), shop.shopId(),
                 shop.shopOrderNumber(), shop.status(), shop.itemsSubtotalMinor(), shop.shippingFeeMinor(),
                 shop.discountTotalMinor(), shop.totalMinor()}).toList());
+        jdbc.batchUpdate("update shop_orders set confirmed_at=now() where id=? and status='PROCESSING'",
+                shops.stream().map(shop -> new Object[]{shop.id()}).toList());
         jdbc.batchUpdate("""
                 insert into order_status_history (shop_order_id,from_status,to_status,actor_user_id,note)
                 values (?,null,?,?,?)
@@ -91,12 +112,12 @@ public class OrderRepository {
                 insert into order_items
                     (id,shop_order_id,order_id,buyer_id,shop_id,product_id,variant_id,
                      seller_sku_snapshot,product_name_snapshot,options_snapshot,unit_price_minor,
-                     quantity,discount_minor,line_total_minor)
-                values (?,?,?,?,?,?,?,?,?,?::jsonb,?,?,?,?)
+                     quantity,discount_minor,line_total_minor,image_key_snapshot)
+                values (?,?,?,?,?,?,?,?,?,?::jsonb,?,?,?,?,?)
                 """, items.stream().map(item -> new Object[]{item.id(), item.shopOrderId(), item.orderId(),
                 item.buyerId(), item.shopId(), item.productId(), item.variantId(), item.sellerSku(),
                 item.productName(), json(item.options()), item.unitPriceMinor(), item.quantity(),
-                item.discountMinor(), item.lineTotalMinor()}).toList());
+                item.discountMinor(), item.lineTotalMinor(), item.imageKey()}).toList());
     }
 
     public void applyInventory(List<NewOrderItem> items, Map<UUID, VariantOrderRow> lockedVariants,
@@ -350,7 +371,7 @@ public class OrderRepository {
         List<ShopOrderResponse> shops = shopRows.stream().map(shop -> new ShopOrderResponse(
                 shop.id(), shop.shopId(), shop.number(), shop.status(), shop.itemsSubtotalMinor(),
                 shop.shippingFeeMinor(), shop.discountTotalMinor(), shop.totalMinor(),
-                items.getOrDefault(shop.id(), List.of()))).toList();
+                items.getOrDefault(shop.id(), List.of()), shipments.shipment(shop.id()).orElse(null))).toList();
         PaymentResponse payment = paymentByOrder(order.id()).map(this::paymentResponse).orElse(null);
         return new OrderResponse(order.id(), order.orderNumber(), order.status(), order.currency(),
                 order.paymentMethod(), order.recipient(), order.itemsSubtotalMinor(), order.shippingFeeMinor(),
@@ -381,14 +402,15 @@ public class OrderRepository {
     private List<OrderItemWithShop> orderItems(UUID orderId) {
         return jdbc.query("""
                 select id,shop_order_id,product_id,variant_id,seller_sku_snapshot,product_name_snapshot,
-                       options_snapshot::text,unit_price_minor,quantity,discount_minor,line_total_minor
+                       options_snapshot::text,unit_price_minor,quantity,discount_minor,line_total_minor,image_key_snapshot
                 from order_items where order_id=? order by shop_order_id,created_at,id
                 """, (rs, row) -> new OrderItemWithShop(rs.getObject("shop_order_id", UUID.class),
                 new OrderItemResponse(rs.getObject("id", UUID.class), rs.getObject("product_id", UUID.class),
                         rs.getObject("variant_id", UUID.class), rs.getString("seller_sku_snapshot"),
                         rs.getString("product_name_snapshot"), options(rs.getString("options_snapshot")),
                         rs.getLong("unit_price_minor"), rs.getInt("quantity"),
-                        rs.getLong("discount_minor"), rs.getLong("line_total_minor"))), orderId);
+                        rs.getLong("discount_minor"), rs.getLong("line_total_minor"),
+                        assetUrls.publicUrl(rs.getString("image_key_snapshot")))), orderId);
     }
 
     private Optional<PaymentRow> paymentByOrder(UUID orderId) {
@@ -501,7 +523,7 @@ public class OrderRepository {
     public record NewOrderItem(UUID id, UUID shopOrderId, UUID orderId, UUID buyerId, UUID shopId,
                                UUID productId, UUID variantId, String sellerSku, String productName,
                                Map<String, String> options, long unitPriceMinor, int quantity,
-                               long discountMinor, long lineTotalMinor) { }
+                               long discountMinor, long lineTotalMinor, String imageKey) { }
     public record OrderRow(UUID id, String orderNumber, UUID buyerId, String currency,
                            RecipientSnapshot recipient, PaymentMethod paymentMethod, String status,
                            long itemsSubtotalMinor, long shippingFeeMinor, long discountTotalMinor,

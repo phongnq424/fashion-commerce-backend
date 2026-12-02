@@ -14,7 +14,12 @@ public interface PaymentMethodStrategy {
     PaymentPreparation prepare(PaymentContext context);
 
     record PaymentContext(UUID buyerId, UUID checkoutSnapshotId, long amountMinor,
-                          String currency, String returnUrl, Instant now) { }
+                          String currency, String returnUrl, Instant now, boolean codAllowed) {
+        public PaymentContext(UUID buyerId, UUID checkoutSnapshotId, long amountMinor,
+                              String currency, String returnUrl, Instant now) {
+            this(buyerId, checkoutSnapshotId, amountMinor, currency, returnUrl, now, true);
+        }
+    }
 
     enum InventoryMode { COMMIT, RESERVE }
 

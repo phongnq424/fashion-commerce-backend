@@ -109,7 +109,17 @@ public final class ReturnDtos {
             List<ReturnItemResponse> items,
             long requestedRefundMinor,
             RefundResponse refund,
-            List<ReturnEventResponse> events) {
+            List<ReturnEventResponse> events, String paymentMethod, String codStatus, String buyerName) {
+        public ReturnResponse(UUID id, UUID orderId, UUID shopOrderId, String shopOrderNumber,
+                              UUID shopId, UUID buyerId, String reasonCode, String description,
+                              List<String> evidenceKeys, String status, String decisionNote,
+                              Instant createdAt, Instant dispatchedAt, Instant receivedAt,
+                              String carrierCode, String trackingNumber, List<ReturnItemResponse> items,
+                              long requestedRefundMinor, RefundResponse refund, List<ReturnEventResponse> events) {
+            this(id, orderId, shopOrderId, shopOrderNumber, shopId, buyerId, reasonCode, description,
+                    evidenceKeys, status, decisionNote, createdAt, dispatchedAt, receivedAt,
+                    carrierCode, trackingNumber, items, requestedRefundMinor, refund, events, null, null, null);
+        }
     }
 
     public record ReturnSummaryResponse(

@@ -16,10 +16,13 @@ import java.util.*;
 public class ShopOrderRepository {
     private final JdbcTemplate jdbc;
     private final ObjectMapper mapper;
+    private final com.fashioncommerce.fashioncommercebackend.common.asset.AssetUrlResolver assetUrls;
 
-    public ShopOrderRepository(JdbcTemplate jdbc, ObjectMapper mapper) {
+    public ShopOrderRepository(JdbcTemplate jdbc, ObjectMapper mapper,
+                               com.fashioncommerce.fashioncommercebackend.common.asset.AssetUrlResolver assetUrls) {
         this.jdbc = jdbc;
         this.mapper = mapper;
+        this.assetUrls = assetUrls;
     }
 
     public List<ShopOrderSummaryResponse> summaries(UUID shopId, String status, int limitPlusOne, int offset) {
@@ -185,7 +188,7 @@ public class ShopOrderRepository {
         return new AggregateResult(order.buyerId(), order.status(), next, grandTotal);
     }
 
-    private Optional<ShipmentResponse> shipment(UUID shopOrderId) {
+    public Optional<ShipmentResponse> shipment(UUID shopOrderId) {
         Optional<ShipmentRow> shipment = jdbc.query("""
                 select id,carrier_code,service_code,tracking_number,origin_snapshot::text,
                        destination_snapshot::text,shipping_fee_minor,status,shipped_at,
@@ -207,14 +210,15 @@ public class ShopOrderRepository {
     private List<OrderItemResponse> items(UUID shopOrderId) {
         return jdbc.query("""
                 select id,product_id,variant_id,seller_sku_snapshot,product_name_snapshot,
-                       options_snapshot::text,unit_price_minor,quantity,discount_minor,line_total_minor
+                       options_snapshot::text,unit_price_minor,quantity,discount_minor,line_total_minor,image_key_snapshot
                 from order_items where shop_order_id=? order by created_at,id
                 """, (rs, row) -> new OrderItemResponse(rs.getObject("id", UUID.class),
                 rs.getObject("product_id", UUID.class), rs.getObject("variant_id", UUID.class),
                 rs.getString("seller_sku_snapshot"), rs.getString("product_name_snapshot"),
                 map(rs.getString("options_snapshot"), new TypeReference<Map<String, String>>() { }),
                 rs.getLong("unit_price_minor"), rs.getInt("quantity"),
-                rs.getLong("discount_minor"), rs.getLong("line_total_minor")), shopOrderId);
+                rs.getLong("discount_minor"), rs.getLong("line_total_minor"),
+                assetUrls.publicUrl(rs.getString("image_key_snapshot"))), shopOrderId);
     }
 
     private ShopOrderDetailRow mapDetailRow(ResultSet rs, int row) throws SQLException {

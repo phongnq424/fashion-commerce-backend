@@ -1,6 +1,5 @@
 package com.fashioncommerce.fashioncommercebackend.commerce.dto;
 
-import jakarta.validation.Valid;
 import jakarta.validation.constraints.*;
 
 import java.time.Instant;
@@ -110,12 +109,12 @@ public final class CommerceDtos {
     public record OrderItemResponse(
             UUID id, UUID productId, UUID variantId, String sellerSku,
             String productName, Map<String, String> options, long unitPriceMinor,
-            int quantity, long discountMinor, long lineTotalMinor) { }
+            int quantity, long discountMinor, long lineTotalMinor, String imageUrl) { }
 
     public record ShopOrderResponse(
             UUID id, UUID shopId, String shopOrderNumber, String status,
             long itemsSubtotalMinor, long shippingFeeMinor, long discountTotalMinor,
-            long totalMinor, List<OrderItemResponse> items) { }
+            long totalMinor, List<OrderItemResponse> items, ShipmentResponse shipment) { }
 
     public record OrderResponse(
             UUID id, String orderNumber, String status, String currency,

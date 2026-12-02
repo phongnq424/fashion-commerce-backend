@@ -20,9 +20,10 @@ public class ReviewController {
 
     @GetMapping("/products/{productId}/reviews")
     public ProductReviewsResponse productReviews(
-            @PathVariable UUID productId, @RequestParam(defaultValue = "20") int limit,
+            @PathVariable UUID productId, @RequestParam(required = false) Integer rating,
+            @RequestParam(defaultValue = "20") int limit,
             @RequestParam(defaultValue = "0") int offset) {
-        return service.productReviews(productId, limit, offset);
+        return service.productReviews(productId, rating, limit, offset);
     }
 
     @GetMapping("/shops/{shopId}/reviews")
@@ -31,6 +32,11 @@ public class ReviewController {
             @RequestParam(defaultValue = "20") int limit,
             @RequestParam(defaultValue = "0") int offset) {
         return service.shopReviews(shopId, rating, limit, offset);
+    }
+
+    @GetMapping("/orders/{orderId}/reviews")
+    public java.util.List<ReviewResponse> ownOrderReviews(Authentication identity, @PathVariable UUID orderId) {
+        return service.ownForOrder(userId(identity), orderId);
     }
 
     @PostMapping("/order-items/{orderItemId}/review")

@@ -71,6 +71,42 @@ class OrderServiceTests {
     }
 
     @Test
+    void paymentMethodsRespectTheShopCodSetting() {
+        CheckoutSnapshotRow snapshot = snapshot();
+        when(commerce.checkoutSnapshot(buyerId, snapshotId, false)).thenReturn(Optional.of(snapshot));
+        when(orders.checkoutSettings(anyCollection())).thenReturn(Map.of(snapshot.shops().getFirst().shopId(),
+                new OrderRepository.CheckoutShopSettings(false, false)));
+        when(payments.all()).thenReturn(List.of(new com.fashioncommerce.fashioncommercebackend.commerce.payment.CodPaymentStrategy()));
+        assertThat(service.paymentMethods(buyerId, snapshotId)).singleElement()
+                .satisfies(method -> assertThat(method.available()).isFalse());
+    }
+
+    @Test
+    void automaticAcceptanceInitializesShopAndParentAsProcessing() {
+        CheckoutSnapshotRow snapshot = snapshot();
+        CheckoutItemSnapshot item = snapshot.shops().getFirst().items().getFirst();
+        when(orders.claimIdempotency(eq(buyerId), anyString(), anyString())).thenAnswer(invocation ->
+                new IdempotencyRow(buyerId, invocation.getArgument(1), invocation.getArgument(2), null, now, now.plusSeconds(3600)));
+        when(commerce.checkoutSnapshot(buyerId, snapshotId, true)).thenReturn(Optional.of(snapshot));
+        when(commerce.cartForUpdate(buyerId)).thenReturn(Optional.of(new CartRow(cartId, buyerId, 4, now, now)));
+        when(orders.checkoutSettings(anyCollection())).thenReturn(Map.of(snapshot.shops().getFirst().shopId(),
+                new OrderRepository.CheckoutShopSettings(true, true)));
+        when(payments.required(PaymentMethod.COD)).thenReturn(new com.fashioncommerce.fashioncommercebackend.commerce.payment.CodPaymentStrategy());
+        when(orders.lockVariants(Set.of(item.variantId()))).thenReturn(List.of(new VariantOrderRow(
+                item.variantId(), item.productId(), snapshot.shops().getFirst().shopId(), item.unitPriceMinor(),
+                "ACTIVE", "ACTIVE", "ACTIVE", 10, 0)));
+        when(commerce.consumeCheckoutSnapshot(eq(snapshotId), any())).thenReturn(true);
+        when(commerce.deleteCartItems(cartId, Set.of(item.cartItemId()))).thenReturn(1);
+        when(commerce.bumpCartVersion(cartId, 4)).thenReturn(true);
+        when(orders.order(eq(buyerId), any())).thenAnswer(invocation -> Optional.of(response(invocation.getArgument(1))));
+
+        service.place(buyerId, "automatic-acceptance", request());
+
+        verify(orders).insertOrder(argThat(order -> order.status().equals("PROCESSING")));
+        verify(orders).insertShopOrders(argThat(rows -> rows.getFirst().status().equals("PROCESSING")));
+    }
+
+    @Test
     void codPlacementLocksAndCommitsStockThenConsumesSelectedCartItems() {
         PlaceOrderRequest request = request();
         CheckoutSnapshotRow snapshot = snapshot();

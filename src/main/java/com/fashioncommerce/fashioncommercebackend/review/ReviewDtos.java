@@ -4,6 +4,7 @@ import jakarta.validation.constraints.*;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 public final class ReviewDtos {
@@ -21,9 +22,18 @@ public final class ReviewDtos {
             UUID id, UUID orderItemId, UUID productId, UUID shopId,
             int rating, String title, String body, List<String> mediaKeys,
             String buyerDisplayName, String sellerReply, Instant sellerRepliedAt,
-            Instant createdAt, Instant updatedAt) { }
+            Instant createdAt, Instant updatedAt, String status, String productName, String productImageUrl) {
+        public ReviewResponse(UUID id, UUID orderItemId, UUID productId, UUID shopId, int rating,
+                              String title, String body, List<String> mediaKeys, String buyerDisplayName,
+                              String sellerReply, Instant sellerRepliedAt, Instant createdAt, Instant updatedAt) {
+            this(id, orderItemId, productId, shopId, rating, title, body, mediaKeys, buyerDisplayName,
+                    sellerReply, sellerRepliedAt, createdAt, updatedAt, "PUBLISHED", null, null);
+        }
+    }
 
-    public record ReviewSummaryResponse(long count, double averageRating) { }
+    public record ReviewSummaryResponse(long count, double averageRating, Map<Integer, Long> breakdown) {
+        public ReviewSummaryResponse(long count, double averageRating) { this(count, averageRating, Map.of()); }
+    }
 
     public record ProductReviewsResponse(
             ReviewSummaryResponse summary, List<ReviewResponse> items,

@@ -17,9 +17,13 @@ public class ReviewRepository {
     private final JdbcTemplate jdbc;
     private final ObjectMapper mapper;
 
-    public ReviewRepository(JdbcTemplate jdbc, ObjectMapper mapper) {
+    private final com.fashioncommerce.fashioncommercebackend.common.asset.AssetUrlResolver assetUrls;
+
+    public ReviewRepository(JdbcTemplate jdbc, ObjectMapper mapper,
+                            com.fashioncommerce.fashioncommercebackend.common.asset.AssetUrlResolver assetUrls) {
         this.jdbc = jdbc;
         this.mapper = mapper;
+        this.assetUrls = assetUrls;
     }
 
     public Optional<EligibleItem> eligibleItem(UUID buyerId, UUID orderItemId) {
@@ -80,10 +84,25 @@ public class ReviewRepository {
     }
 
     public List<ReviewResponse> publicReviews(UUID productId, int limitPlusOne, int offset) {
+        return publicReviews(productId, null, limitPlusOne, offset);
+    }
+
+    public List<ReviewResponse> publicReviews(UUID productId, Integer rating, int limitPlusOne, int offset) {
+        String filter = rating == null ? "" : " and r.rating=?";
+        List<Object> args = new ArrayList<>(List.of(productId));
+        if (rating != null) args.add(rating);
+        args.add(limitPlusOne);
+        args.add(offset);
+        return jdbc.query(BASE_SELECT + " where r.product_id=? and r.status='PUBLISHED'" + filter
+                + " order by r.created_at desc,r.id desc limit ? offset ?", this::map, args.toArray());
+    }
+
+    public List<ReviewResponse> ownForOrder(UUID buyerId, UUID orderId) {
         return jdbc.query(BASE_SELECT + """
-                 where r.product_id=? and r.status='PUBLISHED'
-                 order by r.created_at desc,r.id desc limit ? offset ?
-                """, this::map, productId, limitPlusOne, offset);
+                 where r.buyer_id=? and exists
+                     (select 1 from order_items oi where oi.id=r.order_item_id and oi.order_id=? and oi.buyer_id=?)
+                 order by r.created_at,r.id
+                """, this::map, buyerId, orderId, buyerId);
     }
 
     public boolean publicShopExists(UUID shopId) {
@@ -104,20 +123,17 @@ public class ReviewRepository {
                 """, this::map, shopId, rating, limitPlusOne, offset);
     }
 
-    public ReviewSummaryResponse summary(UUID productId) {
-        return jdbc.query("""
-                select count(*) review_count,coalesce(avg(rating),0) average_rating
-                from product_reviews where product_id=? and status='PUBLISHED'
-                """, (rs, row) -> new ReviewSummaryResponse(rs.getLong("review_count"),
-                rs.getDouble("average_rating")), productId).getFirst();
-    }
+    public ReviewSummaryResponse summary(UUID productId) { return summaryFor("product_id", productId); }
+    public ReviewSummaryResponse shopSummary(UUID shopId) { return summaryFor("shop_id", shopId); }
 
-    public ReviewSummaryResponse shopSummary(UUID shopId) {
-        return jdbc.query("""
-                select count(*) review_count,coalesce(avg(rating),0) average_rating
-                from product_reviews where shop_id=? and status='PUBLISHED'
-                """, (rs, row) -> new ReviewSummaryResponse(rs.getLong("review_count"),
-                rs.getDouble("average_rating")), shopId).getFirst();
+    private ReviewSummaryResponse summaryFor(String column, UUID id) {
+        return jdbc.query("select count(*) review_count,coalesce(avg(rating),0) average_rating,"
+                + "count(*) filter(where rating=1) star1,count(*) filter(where rating=2) star2,"
+                + "count(*) filter(where rating=3) star3,count(*) filter(where rating=4) star4,"
+                + "count(*) filter(where rating=5) star5 from product_reviews where " + column
+                + "=? and status='PUBLISHED'", (rs, row) -> new ReviewSummaryResponse(rs.getLong("review_count"),
+                rs.getDouble("average_rating"), Map.of(1, rs.getLong("star1"), 2, rs.getLong("star2"),
+                3, rs.getLong("star3"), 4, rs.getLong("star4"), 5, rs.getLong("star5"))), id).getFirst();
     }
 
     private ReviewResponse map(ResultSet rs, int row) throws SQLException {
@@ -126,7 +142,8 @@ public class ReviewRepository {
                 rs.getInt("rating"), rs.getString("title"), rs.getString("body"),
                 strings(rs.getString("media_keys")), rs.getString("display_name"),
                 rs.getString("seller_reply"), nullableInstant(rs, "seller_replied_at"),
-                instant(rs, "created_at"), instant(rs, "updated_at"));
+                instant(rs, "created_at"), instant(rs, "updated_at"), rs.getString("status"),
+                rs.getString("product_name"), assetUrls.publicUrl(rs.getString("image_key")));
     }
 
     private List<String> strings(String value) {
@@ -160,8 +177,10 @@ public class ReviewRepository {
     private static final String BASE_SELECT = """
             select r.id,r.order_item_id,r.product_id,r.shop_id,r.rating,r.title,r.body,
                    r.media_keys::text,u.display_name,r.seller_reply,r.seller_replied_at,
-                   r.created_at,r.updated_at
-            from product_reviews r join users u on u.id=r.buyer_id
+                   r.created_at,r.updated_at,r.status,p.name product_name,
+                   (select i.storage_key from product_images i where i.product_id=r.product_id
+                    order by i.is_primary desc,i.sort_order,i.created_at limit 1) image_key
+            from product_reviews r join users u on u.id=r.buyer_id join products p on p.id=r.product_id
             """;
 
     public record EligibleItem(UUID orderItemId, UUID buyerId, UUID productId, UUID shopId) { }

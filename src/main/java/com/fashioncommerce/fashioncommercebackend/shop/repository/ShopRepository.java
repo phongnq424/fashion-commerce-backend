@@ -5,6 +5,8 @@ import tools.jackson.core.JacksonException;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.ObjectMapper;
 import com.fashioncommerce.fashioncommercebackend.shop.dto.ShopDtos.*;
+import com.fashioncommerce.fashioncommercebackend.shop.dto.ShopDtos;
+import com.fashioncommerce.fashioncommercebackend.seller.dto.SellerOnboardingDtos.ShippingProviderResponse;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
@@ -110,16 +112,40 @@ public class ShopRepository {
     }
 
     public void update(UUID shopId, UpdateRequest request) {
-        String address = request.pickupAddress() == null ? null : json(request.pickupAddress().asMap());
-        jdbc.update("""
-                update shops set
-                    name = coalesce(?, name), slug = coalesce(?, slug), description = coalesce(?, description),
-                    logo_key = coalesce(?, logo_key), banner_key = coalesce(?, banner_key),
-                    contact_email = coalesce(?, contact_email), contact_phone = coalesce(?, contact_phone),
-                    pickup_address = coalesce(?::jsonb, pickup_address)
-                where id = ?
-                """, strip(request.name()), lower(request.slug()), strip(request.description()), strip(request.logoKey()),
-                strip(request.bannerKey()), lower(request.contactEmail()), strip(request.contactPhone()), address, shopId);
+        List<String> assignments = new ArrayList<>();
+        List<Object> args = new ArrayList<>();
+        Map<String, String> columns = Map.of("name", "name", "slug", "slug", "description", "description",
+                "logoKey", "logo_key", "bannerKey", "banner_key", "contactEmail", "contact_email",
+                "contactPhone", "contact_phone", "pickupAddress", "pickup_address");
+        for (String field : columns.keySet()) {
+            if (!request.supplied(field)) continue;
+            Object value = switch (field) {
+                case "name" -> strip(request.name());
+                case "slug" -> lower(request.slug());
+                case "description" -> strip(request.description());
+                case "logoKey" -> strip(request.logoKey());
+                case "bannerKey" -> strip(request.bannerKey());
+                case "contactEmail" -> lower(request.contactEmail());
+                case "contactPhone" -> strip(request.contactPhone());
+                case "pickupAddress" -> json(request.pickupAddress().asMap());
+                default -> throw new IllegalArgumentException("Unknown shop field");
+            };
+            assignments.add(columns.get(field) + (field.equals("pickupAddress") ? "=?::jsonb" : "=?"));
+            args.add(value);
+        }
+        args.add(shopId);
+        jdbc.update("update shops set " + String.join(",", assignments) + " where id=?", args.toArray());
+        if (request.pickupAddress() != null) {
+            PickupAddress address = request.pickupAddress();
+            // The dispatch origin and the editable shop profile must refer to the same address.
+            jdbc.update("""
+                    update shop_pickup_addresses set contact_name=?,contact_phone=?,province_code=?,province_name=?,
+                        ward_code=null,ward_name=?,address_detail=?
+                    where shop_id=? and is_active and (is_default_pickup or id in
+                        (select pickup_address_id from shop_shipping_configs where shop_id=? and is_enabled))
+                    """, address.contactName().strip(), address.contactPhone().strip(), address.provinceCode(),
+                    address.province().strip(), address.ward(), address.addressLine1().strip(), shopId, shopId);
+        }
     }
 
     public SettingsResponse settings(UUID shopId) {
@@ -130,6 +156,17 @@ public class ShopRepository {
                 rs.getObject("shop_id", UUID.class), rs.getShort("handling_days"),
                 rs.getShort("return_window_days"), rs.getLong("default_shipping_fee_minor"),
                 rs.getBoolean("allow_cod"), rs.getBoolean("auto_accept_orders")), shopId).stream().findFirst().orElseThrow();
+    }
+
+    public List<ShippingProviderResponse> shippingProviders(UUID shopId) {
+        return jdbc.query("""
+                select p.code,p.name,p.description,p.is_active,c.is_enabled,c.pickup_address_id
+                from shop_shipping_configs c join shipping_providers p on p.id=c.provider_id
+                join shop_pickup_addresses a on a.id=c.pickup_address_id and a.shop_id=c.shop_id
+                where c.shop_id=? and a.is_active order by p.name
+                """, (rs, row) -> new ShippingProviderResponse(rs.getString("code"), rs.getString("name"),
+                rs.getString("description"), rs.getBoolean("is_active"), rs.getBoolean("is_enabled"),
+                rs.getObject("pickup_address_id", UUID.class)), shopId);
     }
 
     public void updateSettings(UUID shopId, UpdateSettingsRequest request) {
@@ -408,7 +445,7 @@ public class ShopRepository {
                 rs.getObject("application_id", UUID.class), rs.getString("name"), rs.getString("slug"),
                 rs.getString("description"), logoKey, assetUrls.publicUrl(logoKey),
                 bannerKey, assetUrls.publicUrl(bannerKey),
-                rs.getString("contact_email"), rs.getString("contact_phone"), parseJson(rs.getString("pickup_address")),
+                rs.getString("contact_email"), rs.getString("contact_phone"), ShopDtos.canonicalPickupAddress(parseJson(rs.getString("pickup_address"))),
                 rs.getString("status"), instant(rs, "activated_at"), instant(rs, "suspended_at"),
                 instant(rs, "created_at"), instant(rs, "updated_at"));
     }
@@ -476,10 +513,6 @@ public class ShopRepository {
     private static Instant instant(ResultSet rs, String column) throws SQLException {
         var value = rs.getTimestamp(column);
         return value == null ? null : value.toInstant();
-    }
-
-    private static String trimToNull(String value) {
-        return value == null || value.isBlank() ? null : value.strip();
     }
 
     private static String strip(String value) {

@@ -77,6 +77,14 @@ public class ShopService {
         return shops.settings(shopId);
     }
 
+    @Transactional(readOnly = true)
+    @PreAuthorize("@shopAuthorization.hasPermission(authentication, #shopId, 'shop.profile.read')")
+    public List<com.fashioncommerce.fashioncommercebackend.seller.dto.SellerOnboardingDtos.ShippingProviderResponse>
+            shippingProviders(UUID shopId) {
+        requiredShop(shopId);
+        return shops.shippingProviders(shopId);
+    }
+
     @Transactional
     @PreAuthorize("@shopAuthorization.hasPermission(authentication, #shopId, 'shop.settings.manage')")
     public SettingsResponse updateSettings(UUID actorId, UUID shopId, UpdateSettingsRequest request) {

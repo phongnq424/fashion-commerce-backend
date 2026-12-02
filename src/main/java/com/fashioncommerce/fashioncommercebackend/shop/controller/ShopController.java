@@ -54,6 +54,12 @@ public class ShopController {
         return service.settings(shopId);
     }
 
+    @GetMapping("/{shopId}/shipping-providers")
+    public java.util.List<com.fashioncommerce.fashioncommercebackend.seller.dto.SellerOnboardingDtos.ShippingProviderResponse>
+            shippingProviders(@PathVariable UUID shopId) {
+        return service.shippingProviders(shopId);
+    }
+
     @PutMapping("/{shopId}/settings")
     public SettingsResponse updateSettings(Authentication identity, @PathVariable UUID shopId,
                                            @Valid @RequestBody UpdateSettingsRequest request) {

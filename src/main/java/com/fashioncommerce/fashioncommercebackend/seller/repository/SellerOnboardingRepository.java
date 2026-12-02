@@ -140,7 +140,7 @@ public class SellerOnboardingRepository {
                     clean(request.wardName()), clean(request.addressDetail()), request.defaultPickup());
         }
         if (request.defaultPickup()) {
-            jdbc.update("update shops set pickup_address=?::jsonb where id=?", json(addressMap(request)), shopId);
+            jdbc.update("update shops set pickup_address=?::jsonb where id=?", json(com.fashioncommerce.fashioncommercebackend.shop.dto.ShopDtos.canonicalPickupAddress(addressMap(request))), shopId);
         }
         jdbc.update("update seller_onboardings set pickup_completed_at=now() where id=?", onboardingId);
         return pickupAddress(addressId).orElseThrow();

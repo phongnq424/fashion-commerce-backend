@@ -226,7 +226,7 @@ public class ShopFinanceService {
         notifications.create(finances.shopOwner(state.shopId()), "SHOP_PAYOUT_" + target,
                 "Payout " + target.toLowerCase(Locale.ROOT),
                 note == null || note.isBlank() ? "Payout status changed to " + target : note.strip(),
-                Map.of("payoutId", state.id().toString(), "status", target));
+                Map.of("payoutId", state.id().toString(), "shopId", state.shopId().toString(), "status", target));
     }
     private PayoutState financePayout(UUID id, long version) {
         PayoutState state = finances.lockPayout(id, null).orElseThrow(ShopFinanceService::payoutNotFound);
