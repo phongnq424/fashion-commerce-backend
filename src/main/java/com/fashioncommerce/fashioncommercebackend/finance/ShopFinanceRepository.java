@@ -252,7 +252,7 @@ public class ShopFinanceRepository {
 
     public List<DailySalesResponse> dailySales(UUID shopId, Instant from, Instant to) {
         return jdbc.query("""
-                select timezone('Asia/Ho_Chi_Minh',occurred_at)::date day,
+                select timezone('Asia/Ho_Chi_Minh',occurred_at)::date as sales_day,
                   count(*) filter(where entry_type='SALE_CREDIT') settled_orders,
                   coalesce(sum(amount_minor) filter(where entry_type='SALE_CREDIT'),0) gross,
                   -coalesce(sum(amount_minor) filter(where entry_type='PLATFORM_FEE'),0) fee,
@@ -261,8 +261,8 @@ public class ShopFinanceRepository {
                     ('SALE_CREDIT','PLATFORM_FEE','REFUND_DEBIT','FEE_REVERSAL')),0) net
                 from shop_finance_entries where shop_id=? and occurred_at>=? and occurred_at<?
                   and entry_type in('SALE_CREDIT','PLATFORM_FEE','REFUND_DEBIT','FEE_REVERSAL')
-                group by day order by day
-                """, (rs, row) -> new DailySalesResponse(rs.getObject("day", LocalDate.class),
+                group by sales_day order by sales_day
+                """, (rs, row) -> new DailySalesResponse(rs.getObject("sales_day", LocalDate.class),
                 rs.getLong("settled_orders"), rs.getLong("gross"), rs.getLong("fee"),
                 rs.getLong("refunded"), rs.getLong("net")), shopId, timestamp(from), timestamp(to));
     }

@@ -70,7 +70,7 @@ public class ReturnRepository {
         select rr.id,rr.order_id,rr.shop_order_id,so.shop_order_number,rr.status,rr.reason_code,
                coalesce((select sum(requested_refund_minor) from return_items where return_request_id=rr.id),0) refund,
                rr.created_at,rr.updated_at from return_requests rr join shop_orders so on so.id=rr.shop_order_id
-        where """+where+" order by rr.created_at desc,rr.id desc limit ? offset ?",(rs,n)->new ReturnSummaryResponse(
+        where """+" "+where+" order by rr.created_at desc,rr.id desc limit ? offset ?",(rs,n)->new ReturnSummaryResponse(
         rs.getObject("id",UUID.class),rs.getObject("order_id",UUID.class),rs.getObject("shop_order_id",UUID.class),
         rs.getString("shop_order_number"),rs.getString("status"),rs.getString("reason_code"),rs.getLong("refund"),
         instant(rs,"created_at"),instant(rs,"updated_at")),id,limit,offset);}
@@ -82,7 +82,7 @@ public class ReturnRepository {
                pi.id payment_id,pi.status payment_status,(select status from cod_collections where shop_order_id=so.id) cod_status
         from return_requests rr join shop_orders so on so.id=rr.shop_order_id join orders o on o.id=rr.order_id
         left join lateral(select value.id,value.status from payment_intents value where value.order_id=o.id order by value.created_at desc limit 1)pi on true
-        where rr.id=? and """+owner+" for update of rr,so",(rs,n)->new ReturnState(rs.getObject("id",UUID.class),
+        where rr.id=? and """+" "+owner+" for update of rr,so",(rs,n)->new ReturnState(rs.getObject("id",UUID.class),
         rs.getObject("order_id",UUID.class),rs.getObject("shop_order_id",UUID.class),rs.getObject("shop_id",UUID.class),
         rs.getObject("buyer_id",UUID.class),rs.getString("status"),rs.getLong("version"),rs.getString("payment_method"),
         rs.getObject("payment_id",UUID.class),rs.getString("payment_status"),rs.getString("cod_status")),id,ownerId).stream().findFirst();}
@@ -153,7 +153,7 @@ public class ReturnRepository {
                 (select c.status from cod_collections c where c.shop_order_id=so.id) cod_status,u.display_name buyer_name
             from return_requests rr join orders o on o.id=rr.order_id join users u on u.id=rr.buyer_id
             join shop_orders so on so.id=rr.shop_order_id left join return_shipments sh on sh.return_request_id=rr.id
-            where rr.id=? and """+owner,(rs,n)->new DetailRow(rs.getObject("id",UUID.class),rs.getObject("order_id",UUID.class),
+            where rr.id=? and """+" "+owner,(rs,n)->new DetailRow(rs.getObject("id",UUID.class),rs.getObject("order_id",UUID.class),
             rs.getObject("shop_order_id",UUID.class),rs.getString("shop_order_number"),rs.getObject("shop_id",UUID.class),
             rs.getObject("buyer_id",UUID.class),rs.getString("reason_code"),rs.getString("description"),strings(rs.getString("evidence_keys")),
             rs.getString("status"),rs.getString("decision_note"),instant(rs,"created_at"),nullableInstant(rs,"dispatched_at"),

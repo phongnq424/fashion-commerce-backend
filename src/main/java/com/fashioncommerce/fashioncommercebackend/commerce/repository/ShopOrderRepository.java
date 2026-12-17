@@ -36,7 +36,7 @@ public class ShopOrderRepository {
                        o.payment_method,o.currency,so.total_minor,o.placed_at,so.updated_at,
                        (select count(*) from order_items oi where oi.shop_order_id=so.id) item_count
                 from shop_orders so join orders o on o.id=so.order_id
-                where so.shop_id=?""" + statusFilter + """
+                where so.shop_id=?""" + statusFilter + " " + """
                 order by o.placed_at desc,so.id desc limit ? offset ?
                 """, (rs, row) -> new ShopOrderSummaryResponse(
                 rs.getObject("id", UUID.class), rs.getObject("order_id", UUID.class),

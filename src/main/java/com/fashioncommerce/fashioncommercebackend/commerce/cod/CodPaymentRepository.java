@@ -33,7 +33,7 @@ public class CodPaymentRepository {
                 join payment_intents pi on pi.id=c.payment_intent_id
                 join orders o on o.id=c.order_id
                 join shop_orders so on so.id=c.shop_order_id
-                where c.shop_id=?""" + filter + """
+                where c.shop_id=?""" + filter + " " + """
                 order by c.updated_at desc,c.id desc limit ? offset ?
                 """, this::mapSummary, args.toArray());
     }
