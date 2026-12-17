@@ -22,12 +22,20 @@ public final class ReviewDtos {
             UUID id, UUID orderItemId, UUID productId, UUID shopId,
             int rating, String title, String body, List<String> mediaKeys,
             String buyerDisplayName, String sellerReply, Instant sellerRepliedAt,
-            Instant createdAt, Instant updatedAt, String status, String productName, String productImageUrl) {
+            Instant createdAt, Instant updatedAt, String status, String productName, String productImageUrl,
+            List<String> mediaUrls) {
+        public ReviewResponse(UUID id, UUID orderItemId, UUID productId, UUID shopId, int rating,
+                              String title, String body, List<String> mediaKeys, String buyerDisplayName,
+                              String sellerReply, Instant sellerRepliedAt, Instant createdAt, Instant updatedAt,
+                              String status, String productName, String productImageUrl) {
+            this(id, orderItemId, productId, shopId, rating, title, body, mediaKeys, buyerDisplayName,
+                    sellerReply, sellerRepliedAt, createdAt, updatedAt, status, productName, productImageUrl, mediaKeys);
+        }
         public ReviewResponse(UUID id, UUID orderItemId, UUID productId, UUID shopId, int rating,
                               String title, String body, List<String> mediaKeys, String buyerDisplayName,
                               String sellerReply, Instant sellerRepliedAt, Instant createdAt, Instant updatedAt) {
             this(id, orderItemId, productId, shopId, rating, title, body, mediaKeys, buyerDisplayName,
-                    sellerReply, sellerRepliedAt, createdAt, updatedAt, "PUBLISHED", null, null);
+                    sellerReply, sellerRepliedAt, createdAt, updatedAt, "PUBLISHED", null, null, mediaKeys);
         }
     }
 

@@ -1,11 +1,13 @@
 package com.fashioncommerce.fashioncommercebackend.review;
 
+import com.fashioncommerce.fashioncommercebackend.common.asset.MediaUploadService.MediaResponse;
 import com.fashioncommerce.fashioncommercebackend.review.ReviewDtos.*;
 import com.fashioncommerce.fashioncommercebackend.security.principal.CurrentIdentity;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.multipart.MultipartFile;
 
 import java.util.UUID;
 
@@ -13,9 +15,17 @@ import java.util.UUID;
 @RequestMapping("/api/v1")
 public class ReviewController {
     private final ReviewService service;
+    private final ReviewMediaService media;
 
-    public ReviewController(ReviewService service) {
+    public ReviewController(ReviewService service, ReviewMediaService media) {
         this.service = service;
+        this.media = media;
+    }
+
+    @PostMapping(value = "/order-items/{orderItemId}/review-images", consumes = "multipart/form-data")
+    public MediaResponse uploadImage(Authentication identity, @PathVariable UUID orderItemId,
+                                     @RequestPart("file") MultipartFile file) {
+        return media.upload(userId(identity), orderItemId, file);
     }
 
     @GetMapping("/products/{productId}/reviews")

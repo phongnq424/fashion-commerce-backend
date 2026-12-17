@@ -25,10 +25,10 @@ public class AdminRepository {
                          from user_platform_roles upr join roles r on r.id=upr.role_id
                          where upr.user_id=u.id and r.scope='PLATFORM'),'') roles
                 from users u
-                where (? is null or u.status=?)
-                  and (? is null or lower(u.email) like ? escape '\\'
+                where (cast(? as text) is null or u.status=?)
+                  and (cast(? as text) is null or lower(u.email) like ? escape '\\'
                        or lower(u.display_name) like ? escape '\\' or u.phone like ? escape '\\')
-                  and (? is null or exists(select 1 from user_platform_roles upr join roles r on r.id=upr.role_id
+                  and (cast(? as text) is null or exists(select 1 from user_platform_roles upr join roles r on r.id=upr.role_id
                                            where upr.user_id=u.id and r.code=? and r.scope='PLATFORM'))
                 order by u.created_at desc,u.id desc limit ? offset ?
                 """, (rs, row) -> new UserSummary(rs.getObject("id", UUID.class), rs.getString("email"),
@@ -200,8 +200,8 @@ public class AdminRepository {
                        (select pi.status from payment_intents pi where pi.order_id=o.id
                         order by pi.created_at desc limit 1) payment_status,o.placed_at
                 from orders o join users u on u.id=o.buyer_id
-                where (? is null or o.status=?) and (? is null or o.buyer_id=?)
-                  and (? is null or lower(o.order_number) like ? escape '\\'
+                where (cast(? as text) is null or o.status=?) and (cast(? as uuid) is null or o.buyer_id=?)
+                  and (cast(? as text) is null or lower(o.order_number) like ? escape '\\'
                        or lower(u.email) like ? escape '\\')
                 order by o.placed_at desc,o.id desc limit ? offset ?
                 """, (rs, row) -> new OrderSummary(rs.getObject("id", UUID.class), rs.getString("order_number"),
@@ -229,8 +229,8 @@ public class AdminRepository {
                 join products p on p.id=r.product_id join shops s on s.id=r.shop_id
                 left join lateral (select reason from moderation_actions where target_review_id=r.id
                                    order by created_at desc limit 1) ma on true
-                where (? is null or r.status=?)
-                  and (? is null or lower(coalesce(r.title,'')) like ? escape '\\'
+                where (cast(? as text) is null or r.status=?)
+                  and (cast(? as text) is null or lower(coalesce(r.title,'')) like ? escape '\\'
                        or lower(coalesce(r.body,'')) like ? escape '\\'
                        or lower(p.name) like ? escape '\\')
                 order by r.created_at desc,r.id desc limit ? offset ?

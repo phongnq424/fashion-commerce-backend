@@ -59,7 +59,7 @@ public final class ProductDtos {
             Map<String, Object> sizeChart,
             @NotNull @Size(max = 2) List<@Valid OptionRequest> options,
             @NotEmpty @Size(max = 500) List<@Valid VariantRequest> variants,
-            @NotEmpty @Size(max = 30) List<@Valid ImageRequest> images) { }
+            @NotNull @Size(max = 30) List<@Valid ImageRequest> images) { }
 
     public static final class UpdateProductRequest {
         private final java.util.Set<String> suppliedFields = new java.util.HashSet<>();

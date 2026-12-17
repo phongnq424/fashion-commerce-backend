@@ -202,6 +202,21 @@ public class ProductService {
     @Transactional
     @PreAuthorize("@shopAuthorization.hasPermission(authentication, #shopId, 'shop.product.update')")
     public ProductResponse addImage(UUID actorId, UUID shopId, UUID productId, AddImageRequest request) {
+        if (request.storageKey().strip().startsWith("cld:")) {
+            throw bad("IMAGE_KEY_INVALID", "Managed images must be uploaded as files");
+        }
+        return attachImage(actorId, shopId, productId, request);
+    }
+
+    @Transactional
+    @PreAuthorize("@shopAuthorization.hasPermission(authentication, #shopId, 'shop.product.update')")
+    public ProductResponse addUploadedImage(UUID actorId, UUID shopId, UUID productId, AddImageRequest request) {
+        String prefix = "cld:public:fashion-commerce/public/shops/" + shopId + "/products/" + productId + "/";
+        if (!request.storageKey().startsWith(prefix)) throw bad("IMAGE_KEY_INVALID", "Image does not belong to this product");
+        return attachImage(actorId, shopId, productId, request);
+    }
+
+    private ProductResponse attachImage(UUID actorId, UUID shopId, UUID productId, AddImageRequest request) {
         editable(shopId, productId, request.expectedVersion());
         if (products.imageCount(productId) >= 30) throw conflict("PRODUCT_IMAGE_LIMIT", "A product may have at most 30 images");
         if (request.variantId() != null && !products.variantBelongsToProduct(request.variantId(), productId)) {
@@ -374,9 +389,12 @@ public class ProductService {
             }
         }
         long primary = request.images().stream().filter(image -> image.primary() && image.variantSellerSku() == null).count();
-        if (primary != 1) throw bad("PRODUCT_PRIMARY_IMAGE_REQUIRED", "Exactly one product-level primary image is required");
+        if (!request.images().isEmpty() && primary != 1) throw bad("PRODUCT_PRIMARY_IMAGE_REQUIRED", "Exactly one product-level primary image is required");
         Set<String> variantPrimary = new HashSet<>();
         for (ImageRequest image : request.images()) {
+            if (image.storageKey().strip().startsWith("cld:")) {
+                throw bad("IMAGE_KEY_INVALID", "Managed images must be uploaded as files");
+            }
             if (image.variantSellerSku() != null && !skus.contains(normalize(image.variantSellerSku()))) {
                 throw bad("PRODUCT_IMAGE_VARIANT_INVALID", "Image references an unknown SKU");
             }

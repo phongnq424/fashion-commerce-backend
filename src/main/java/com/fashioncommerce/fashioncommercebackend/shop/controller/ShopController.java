@@ -1,5 +1,7 @@
 package com.fashioncommerce.fashioncommercebackend.shop.controller;
 
+import com.fashioncommerce.fashioncommercebackend.common.asset.MediaUploadService;
+import com.fashioncommerce.fashioncommercebackend.common.asset.MediaUploadService.MediaResponse;
 import com.fashioncommerce.fashioncommercebackend.common.response.SliceResponse;
 import com.fashioncommerce.fashioncommercebackend.security.principal.CurrentIdentity;
 import com.fashioncommerce.fashioncommercebackend.shop.dto.ShopDtos.*;
@@ -8,6 +10,7 @@ import jakarta.validation.Valid;
 import org.springframework.http.*;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.multipart.MultipartFile;
 
 import java.util.UUID;
 
@@ -15,9 +18,17 @@ import java.util.UUID;
 @RequestMapping("/api/v1/shops")
 public class ShopController {
     private final ShopService service;
+    private final MediaUploadService media;
 
-    public ShopController(ShopService service) {
+    public ShopController(ShopService service, MediaUploadService media) {
         this.service = service;
+        this.media = media;
+    }
+
+    @PostMapping(value = "/{shopId}/images/{kind}", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public MediaResponse uploadImage(Authentication identity, @PathVariable UUID shopId,
+                                     @PathVariable String kind, @RequestPart("file") MultipartFile file) {
+        return media.uploadShopImage(CurrentIdentity.userId(identity).orElseThrow(), shopId, kind, file);
     }
 
     @GetMapping("/mine")

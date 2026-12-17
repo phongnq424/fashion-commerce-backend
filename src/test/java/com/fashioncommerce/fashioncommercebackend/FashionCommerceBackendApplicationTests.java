@@ -170,7 +170,7 @@ class FashionCommerceBackendApplicationTests {
     private UUID joinShop(UUID user, UUID shop) {
         UUID member = UUID.randomUUID();
         jdbc.update("insert into shop_members(id, shop_id, user_id, status) values(?, ?, ?, 'ACTIVE')", member, shop, user);
-        jdbc.update("insert into shop_member_roles(member_id, role_id) select ?, id from roles where code='SHOP_ORDERS'", member);
+        jdbc.update("insert into shop_member_roles(member_id, role_id) select ?, id from roles where code='SHOP_STAFF'", member);
         return member;
     }
     @Test void shopIsolationMembershipStatusShopStatusAndNoAdminBypass() {

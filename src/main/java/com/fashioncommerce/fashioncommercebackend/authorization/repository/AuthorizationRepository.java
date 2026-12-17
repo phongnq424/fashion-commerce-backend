@@ -56,7 +56,7 @@ public class AuthorizationRepository {
                   join permissions p on p.id = rp.permission_id and p.scope = rp.scope
                   join features f on f.id = p.feature_id and f.scope = p.scope
                   where u.id = ? and s.id = ? and u.status = 'ACTIVE' and s.status = 'ACTIVE'
-                    and sm.status = 'ACTIVE' and r.scope = 'SHOP' and p.code = ? and f.is_active
+                    and sm.status = 'ACTIVE' and r.scope = 'SHOP' and r.is_active and p.code = ? and f.is_active
                 )
                 """, Boolean.class, userId, shopId, permission));
     }

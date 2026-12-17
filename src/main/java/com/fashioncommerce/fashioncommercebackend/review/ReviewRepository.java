@@ -37,6 +37,16 @@ public class ReviewRepository {
                 rs.getObject("shop_id", UUID.class)), orderItemId, buyerId).stream().findFirst();
     }
 
+    public boolean ownsDeliveredItem(UUID buyerId, UUID orderItemId) {
+        Boolean found = jdbc.queryForObject("""
+                select exists (
+                    select 1 from order_items oi join shop_orders so on so.id=oi.shop_order_id
+                    where oi.id=? and oi.buyer_id=? and so.status in ('DELIVERED','COMPLETED','RETURNED')
+                )
+                """, Boolean.class, orderItemId, buyerId);
+        return Boolean.TRUE.equals(found);
+    }
+
     public UUID create(EligibleItem item, ReviewRequest request) {
         UUID id = UUID.randomUUID();
         jdbc.update("""
@@ -137,13 +147,15 @@ public class ReviewRepository {
     }
 
     private ReviewResponse map(ResultSet rs, int row) throws SQLException {
+        List<String> mediaKeys = strings(rs.getString("media_keys"));
         return new ReviewResponse(rs.getObject("id", UUID.class), rs.getObject("order_item_id", UUID.class),
                 rs.getObject("product_id", UUID.class), rs.getObject("shop_id", UUID.class),
                 rs.getInt("rating"), rs.getString("title"), rs.getString("body"),
-                strings(rs.getString("media_keys")), rs.getString("display_name"),
+                mediaKeys, rs.getString("display_name"),
                 rs.getString("seller_reply"), nullableInstant(rs, "seller_replied_at"),
                 instant(rs, "created_at"), instant(rs, "updated_at"), rs.getString("status"),
-                rs.getString("product_name"), assetUrls.publicUrl(rs.getString("image_key")));
+                rs.getString("product_name"), assetUrls.publicUrl(rs.getString("image_key")),
+                mediaKeys.stream().map(assetUrls::publicUrl).toList());
     }
 
     private List<String> strings(String value) {

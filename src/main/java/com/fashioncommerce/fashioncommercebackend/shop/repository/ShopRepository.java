@@ -304,7 +304,7 @@ public class ShopRepository {
 
     public Map<String, UUID> shopRoles() {
         Map<String, UUID> roles = new HashMap<>();
-        jdbc.query("select id, code from roles where scope = 'SHOP'",
+        jdbc.query("select id, code from roles where scope = 'SHOP' and is_active",
                 (org.springframework.jdbc.core.RowCallbackHandler) rs -> roles.put(rs.getString("code"), rs.getObject("id", UUID.class)));
         return roles;
     }
@@ -312,7 +312,7 @@ public class ShopRepository {
     public List<RoleResponse> assignableShopRoles() {
         return jdbc.query("""
                 select code, name, description from roles
-                where scope = 'SHOP' and code <> 'SHOP_OWNER' order by code
+                where scope = 'SHOP' and code = 'SHOP_STAFF' and is_active order by code
                 """, (rs, row) -> new RoleResponse(rs.getString("code"), rs.getString("name"),
                 rs.getString("description")));
     }
@@ -342,13 +342,13 @@ public class ShopRepository {
     }
 
     public OwnershipTransferResponse createOwnershipTransfer(UUID shopId, UUID fromOwnerId, UUID toUserId,
-                                                              boolean keepPreviousOwnerAsManager) {
+                                                              boolean keepPreviousOwnerAsStaff) {
         UUID id = UUID.randomUUID();
         jdbc.update("""
                 insert into shop_ownership_transfers
-                    (id, shop_id, from_owner_user_id, to_user_id, keep_previous_owner_as_manager, expires_at)
+                    (id, shop_id, from_owner_user_id, to_user_id, keep_previous_owner_as_staff, expires_at)
                 values (?, ?, ?, ?, ?, now() + interval '7 days')
-                """, id, shopId, fromOwnerId, toUserId, keepPreviousOwnerAsManager);
+                """, id, shopId, fromOwnerId, toUserId, keepPreviousOwnerAsStaff);
         return ownershipTransfer(id).orElseThrow();
     }
 
@@ -362,7 +362,7 @@ public class ShopRepository {
     public Optional<OwnershipTransferResponse> ownershipTransfer(UUID transferId) {
         return jdbc.query("""
                 select t.id, t.shop_id, s.name as shop_name, t.from_owner_user_id, t.to_user_id,
-                       t.keep_previous_owner_as_manager, t.status, t.expires_at, t.decided_at, t.created_at
+                       t.keep_previous_owner_as_staff, t.status, t.expires_at, t.decided_at, t.created_at
                 from shop_ownership_transfers t join shops s on s.id = t.shop_id where t.id = ?
                 """, this::mapTransfer, transferId).stream().findFirst();
     }
@@ -370,7 +370,7 @@ public class ShopRepository {
     public Optional<OwnershipTransferResponse> ownershipTransferForUpdate(UUID transferId) {
         return jdbc.query("""
                 select t.id, t.shop_id, s.name as shop_name, t.from_owner_user_id, t.to_user_id,
-                       t.keep_previous_owner_as_manager, t.status, t.expires_at, t.decided_at, t.created_at
+                       t.keep_previous_owner_as_staff, t.status, t.expires_at, t.decided_at, t.created_at
                 from shop_ownership_transfers t join shops s on s.id = t.shop_id where t.id = ? for update of t
                 """, this::mapTransfer, transferId).stream().findFirst();
     }
@@ -378,7 +378,7 @@ public class ShopRepository {
     public List<OwnershipTransferResponse> ownershipTransfersForTarget(UUID userId) {
         return jdbc.query("""
                 select t.id, t.shop_id, s.name as shop_name, t.from_owner_user_id, t.to_user_id,
-                       t.keep_previous_owner_as_manager, t.status, t.expires_at, t.decided_at, t.created_at
+                       t.keep_previous_owner_as_staff, t.status, t.expires_at, t.decided_at, t.created_at
                 from shop_ownership_transfers t join shops s on s.id = t.shop_id
                 where t.to_user_id = ? and t.status = 'PENDING' and t.expires_at > now()
                 order by t.created_at desc
@@ -388,7 +388,7 @@ public class ShopRepository {
     public List<OwnershipTransferResponse> ownershipTransfersForShop(UUID shopId) {
         return jdbc.query("""
                 select t.id, t.shop_id, s.name as shop_name, t.from_owner_user_id, t.to_user_id,
-                       t.keep_previous_owner_as_manager, t.status, t.expires_at, t.decided_at, t.created_at
+                       t.keep_previous_owner_as_staff, t.status, t.expires_at, t.decided_at, t.created_at
                 from shop_ownership_transfers t join shops s on s.id = t.shop_id
                 where t.shop_id = ? order by t.created_at desc
                 """, this::mapTransfer, shopId);
@@ -487,7 +487,7 @@ public class ShopRepository {
     private OwnershipTransferResponse mapTransfer(ResultSet rs, int row) throws SQLException {
         return new OwnershipTransferResponse(rs.getObject("id", UUID.class), rs.getObject("shop_id", UUID.class),
                 rs.getString("shop_name"), rs.getObject("from_owner_user_id", UUID.class),
-                rs.getObject("to_user_id", UUID.class), rs.getBoolean("keep_previous_owner_as_manager"),
+                rs.getObject("to_user_id", UUID.class), rs.getBoolean("keep_previous_owner_as_staff"),
                 rs.getString("status"), instant(rs, "expires_at"), instant(rs, "decided_at"),
                 instant(rs, "created_at"));
     }

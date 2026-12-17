@@ -260,10 +260,10 @@ public class ShopService {
         }
         shops.expirePendingOwnershipTransfers(shopId);
         OwnershipTransferResponse transfer = shops.createOwnershipTransfer(shopId, actorId, target.userId(),
-                request.keepPreviousOwnerAsManager());
+                request.keepPreviousOwnerAsStaff());
         audit.record(actorId, shopId, "SHOP_OWNERSHIP_TRANSFER_REQUESTED", "SHOP_OWNERSHIP_TRANSFER", transfer.id(),
                 Map.of("newOwnerUserId", target.userId(),
-                        "previousOwnerKeptAsManager", request.keepPreviousOwnerAsManager()));
+                        "previousOwnerKeptAsStaff", request.keepPreviousOwnerAsStaff()));
         notifications.create(target.userId(), "SHOP_OWNERSHIP_TRANSFER_REQUESTED", "Shop ownership transfer",
                 "You were asked to become the owner of " + shop.name() + ".",
                 Map.of("shopId", shopId, "transferId", transfer.id(), "expiresAt", transfer.expiresAt()));
@@ -309,11 +309,13 @@ public class ShopService {
                 .orElseThrow(ShopService::memberNotFound);
         Map<String, UUID> roles = shops.shopRoles();
         UUID ownerRole = requiredRole(roles, "SHOP_OWNER");
+        UUID staffRole = requiredRole(roles, "SHOP_STAFF");
         shops.transferOwner(shop.id(), userId, targetApplication.id());
         shops.removeRole(previous.id(), ownerRole);
+        shops.removeRole(target.id(), staffRole);
         shops.addRole(target.id(), ownerRole, userId);
-        if (transfer.keepPreviousOwnerAsManager()) {
-            shops.addRole(previous.id(), requiredRole(roles, "SHOP_MANAGER"), userId);
+        if (transfer.keepPreviousOwnerAsStaff()) {
+            shops.addRole(previous.id(), staffRole, userId);
         }
         else {
             shops.disableMember(previous.id());
@@ -323,7 +325,7 @@ public class ShopService {
         audit.record(userId, shop.id(), "SHOP_OWNERSHIP_TRANSFERRED", "SHOP_OWNERSHIP_TRANSFER", transferId,
                 Map.of("previousOwnerUserId", transfer.fromOwnerUserId(), "newOwnerUserId", userId,
                         "newOwnerApplicationId", targetApplication.id(),
-                        "previousOwnerKeptAsManager", transfer.keepPreviousOwnerAsManager()));
+                        "previousOwnerKeptAsStaff", transfer.keepPreviousOwnerAsStaff()));
         notifications.create(transfer.fromOwnerUserId(), "SHOP_OWNERSHIP_TRANSFER_ACCEPTED",
                 "Shop ownership transferred", "Your shop ownership transfer was accepted.",
                 Map.of("shopId", shop.id(), "transferId", transferId));
@@ -424,7 +426,7 @@ public class ShopService {
                     "The owner role can only be assigned by ownership transfer");
         }
         Map<String, UUID> known = shops.shopRoles();
-        if (normalized.isEmpty() || !known.keySet().containsAll(normalized)) {
+        if (!normalized.equals(Set.of("SHOP_STAFF")) || !known.containsKey("SHOP_STAFF")) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "SHOP_ROLE_INVALID", "One or more shop roles are invalid");
         }
         return List.copyOf(normalized);

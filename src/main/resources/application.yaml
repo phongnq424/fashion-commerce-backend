@@ -39,6 +39,11 @@ spring:
     deserialization:
       fail-on-unknown-properties: true
 
+  servlet:
+    multipart:
+      max-file-size: 5MB
+      max-request-size: 6MB
+
 security:
   jwt:
     issuer: ${JWT_ISSUER:fashion-commerce}
@@ -49,6 +54,9 @@ security:
 
 assets:
   public-base-url: ${ASSET_PUBLIC_BASE_URL:}
+
+cloudinary:
+  url: ${CLOUDINARY_URL:}
 
 auth:
   registration-token-ttl: ${REGISTRATION_TOKEN_TTL:10m}

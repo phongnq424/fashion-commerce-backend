@@ -61,6 +61,32 @@ class ProductServiceTests {
     }
 
     @Test
+    void createAllowsDraftWithoutImageSoFileUploadCanFollow() {
+        UUID categoryId = UUID.randomUUID();
+        UUID shopId = UUID.randomUUID();
+        when(products.activeCategory(categoryId)).thenReturn(true);
+        CreateProductRequest base = request(categoryId, List.of(variant("AO-M", "M", 2)));
+        CreateProductRequest draft = new CreateProductRequest(base.categoryId(), base.brandId(),
+                base.sellerProductCode(), base.name(), base.description(), base.material(), base.fitType(),
+                base.targetGender(), base.careInstructions(), base.sizeChart(), base.options(), base.variants(), List.of());
+
+        service.create(UUID.randomUUID(), shopId, draft);
+
+        verify(products).create(any(), eq(shopId), eq(draft), any());
+    }
+
+    @Test
+    void jsonImageEndpointRejectsManagedCloudinaryKey() {
+        AddImageRequest request = new AddImageRequest(0L, "cld:public:fashion-commerce/public/shops/another-shop/products/product/image.jpg",
+                "image", 0, true, null);
+
+        assertThatThrownBy(() -> service.addImage(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), request))
+                .isInstanceOfSatisfying(ApiException.class,
+                        ex -> assertThat(ex.getCode()).isEqualTo("IMAGE_KEY_INVALID"));
+        verify(products, never()).addImage(any(), any());
+    }
+
+    @Test
     void publishRequiresCompleteSellableAggregate() {
         UUID actorId = UUID.randomUUID();
         UUID shopId = UUID.randomUUID();

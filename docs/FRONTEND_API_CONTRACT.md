@@ -389,6 +389,8 @@ interface OnboardingSummaryResponse {
 
 ## 6. Shop, staff và ownership
 
+Shop có hai role: `SHOP_OWNER` (toàn quyền) và `SHOP_STAFF` (vận hành sản phẩm, tồn kho, đơn hàng, voucher và hỗ trợ khách; không quản trị nhân sự, cài đặt, chuyển quyền sở hữu hay tài chính). API mời/cập nhật nhân viên chỉ chấp nhận `roles: ["SHOP_STAFF"]`.
+
 ### Shop endpoints
 
 | Method | Endpoint | Request | Response |
@@ -490,7 +492,7 @@ interface InvitationResponse {
 
 interface OwnershipTransferResponse {
   id: string; shopId: string; shopName: string; fromOwnerUserId: string; toUserId: string;
-  keepPreviousOwnerAsManager: boolean; status: string; expiresAt: string;
+  keepPreviousOwnerAsStaff: boolean; status: string; expiresAt: string;
   decidedAt: string | null; createdAt: string;
 }
 ```
@@ -517,7 +519,7 @@ interface OwnershipTransferResponse {
 ```ts
 interface TransferOwnershipRequest {
   newOwnerUserId: string;
-  keepPreviousOwnerAsManager: boolean;
+  keepPreviousOwnerAsStaff: boolean;
 }
 ```
 

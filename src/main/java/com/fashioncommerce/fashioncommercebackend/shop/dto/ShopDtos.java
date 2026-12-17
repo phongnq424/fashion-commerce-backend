@@ -185,10 +185,10 @@ public final class ShopDtos {
 
     public record InviteMemberRequest(
             @NotBlank @Email @Size(max = 320) String email,
-            @NotEmpty @Size(max = 6) List<@NotBlank @Size(max = 80) String> roles) { }
+            @NotEmpty @Size(max = 1) List<@NotBlank @Size(max = 80) String> roles) { }
 
     public record UpdateMemberRolesRequest(
-            @NotEmpty @Size(max = 6) List<@NotBlank @Size(max = 80) String> roles) { }
+            @NotEmpty @Size(max = 1) List<@NotBlank @Size(max = 80) String> roles) { }
 
     public record MemberResponse(
             UUID memberId,
@@ -213,7 +213,7 @@ public final class ShopDtos {
 
     public record TransferOwnershipRequest(
             @NotNull UUID newOwnerUserId,
-            boolean keepPreviousOwnerAsManager) { }
+            boolean keepPreviousOwnerAsStaff) { }
 
     public record OwnershipTransferResponse(
             UUID id,
@@ -221,7 +221,7 @@ public final class ShopDtos {
             String shopName,
             UUID fromOwnerUserId,
             UUID toUserId,
-            boolean keepPreviousOwnerAsManager,
+            boolean keepPreviousOwnerAsStaff,
             String status,
             Instant expiresAt,
             Instant decidedAt,

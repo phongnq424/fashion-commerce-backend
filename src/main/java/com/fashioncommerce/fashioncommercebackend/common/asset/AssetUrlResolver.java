@@ -1,6 +1,7 @@
 package com.fashioncommerce.fashioncommercebackend.common.asset;
 
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import java.net.URI;
@@ -8,15 +9,26 @@ import java.net.URI;
 @Component
 public class AssetUrlResolver {
     private final String publicBaseUrl;
+    private final CloudinaryMediaStorage media;
 
     public AssetUrlResolver(@Value("${assets.public-base-url:}") String publicBaseUrl) {
+        this(publicBaseUrl, null);
+    }
+
+    @Autowired
+    public AssetUrlResolver(@Value("${assets.public-base-url:}") String publicBaseUrl, CloudinaryMediaStorage media) {
         this.publicBaseUrl = stripTrailingSlashes(publicBaseUrl == null ? "" : publicBaseUrl.strip());
+        this.media = media;
     }
 
     public String publicUrl(String storageKey) {
         if (storageKey == null || storageKey.isBlank()) return null;
         String value = storageKey.strip();
         if (isHttpUrl(value)) return value;
+        if (value.startsWith("cld:private:")) return null;
+        if (media != null && value.startsWith("cld:public:")) {
+            return media.publicUrl(value);
+        }
         if (publicBaseUrl.isEmpty()) return null;
         return publicBaseUrl + "/" + stripLeadingSlashes(value);
     }

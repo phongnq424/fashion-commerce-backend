@@ -126,6 +126,9 @@ public class SellerOnboardingService {
         OnboardingRow row = owned(userId, onboardingId, true);
         requireEditable(row);
         validateTax(request);
+        if (request.registrationDocumentKey() != null && !request.registrationDocumentKey().isBlank()) {
+            requireOwnedDocument(userId, onboardingId, "registration", request.registrationDocumentKey());
+        }
         onboardings.saveTax(row.id(), request);
         audit.record(userId, row.shopId(), "SELLER_ONBOARDING_TAX_SAVED", "SELLER_TAX_PROFILE", row.id(),
                 Map.of("businessType", request.businessType().name()));
@@ -137,6 +140,9 @@ public class SellerOnboardingService {
     public OnboardingResponse submitIdentity(UUID userId, UUID onboardingId, IdentityVerificationRequest request) {
         OnboardingRow row = owned(userId, onboardingId, true);
         requireEditable(row);
+        requireOwnedDocument(userId, onboardingId, "front", request.frontDocumentKey());
+        requireOwnedDocument(userId, onboardingId, "back", request.backDocumentKey());
+        requireOwnedDocument(userId, onboardingId, "selfie", request.selfieDocumentKey());
         TaxProfileResponse tax = onboardings.taxProfile(row.id()).orElseThrow(() ->
                 conflict("SELLER_TAX_PROFILE_REQUIRED", "Complete tax information before CCCD information"));
         String expectedName = tax.businessType() == BusinessType.ENTERPRISE
@@ -243,6 +249,15 @@ public class SellerOnboardingService {
     private void requireEditable(OnboardingRow row) {
         if (!Set.of("DRAFT", "REJECTED").contains(row.status())) {
             throw conflict("SELLER_ONBOARDING_NOT_EDITABLE", "The onboarding cannot be edited in its current state");
+        }
+    }
+
+    private static void requireOwnedDocument(UUID userId, UUID onboardingId, String kind, String key) {
+        String prefix = "cld:private:fashion-commerce/private/sellers/" + userId
+                + "/onboarding/" + onboardingId + "/" + kind + "/";
+        if (key == null || !key.startsWith(prefix) || !key.matches("cld:private:[a-zA-Z0-9_./-]+\\.(jpg|png)")) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "SELLER_DOCUMENT_INVALID",
+                    "Upload the required private document for this onboarding");
         }
     }
 

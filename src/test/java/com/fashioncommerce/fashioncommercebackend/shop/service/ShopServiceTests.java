@@ -54,6 +54,49 @@ class ShopServiceTests {
         verify(shops, never()).transferOwner(any(), any(), any());
     }
 
+    @Test void invitationRejectsLegacyShopRoles() {
+        UUID shopId = UUID.randomUUID();
+        UUID actorId = UUID.randomUUID();
+        when(shops.findForUpdate(shopId)).thenReturn(Optional.of(shop(shopId, actorId)));
+        when(shops.activeUserByEmail("staff@example.com"))
+                .thenReturn(Optional.of(new ShopRepository.UserRow(UUID.randomUUID(), "staff@example.com", "Staff")));
+
+        assertThatThrownBy(() -> service.invite(actorId, shopId,
+                new InviteMemberRequest("staff@example.com", List.of("SHOP_MANAGER"))))
+                .isInstanceOfSatisfying(ApiException.class,
+                        ex -> assertThat(ex.getCode()).isEqualTo("SHOP_ROLE_INVALID"));
+        verify(shops, never()).createInvitation(any(), any(), any());
+    }
+
+    @Test void ownershipTransferKeepsPreviousOwnerAsStaff() {
+        UUID shopId = UUID.randomUUID();
+        UUID ownerId = UUID.randomUUID();
+        UUID targetId = UUID.randomUUID();
+        UUID transferId = UUID.randomUUID();
+        UUID ownerRole = UUID.randomUUID();
+        UUID staffRole = UUID.randomUUID();
+        MemberRow previous = new MemberRow(UUID.randomUUID(), shopId, ownerId, null, "ACTIVE", Instant.now(clock), Instant.now(clock));
+        MemberRow target = new MemberRow(UUID.randomUUID(), shopId, targetId, ownerId, "ACTIVE", Instant.now(clock), Instant.now(clock));
+        OwnershipTransferResponse transfer = new OwnershipTransferResponse(transferId, shopId, "My Shop",
+                ownerId, targetId, true, "PENDING", Instant.now(clock).plus(Duration.ofDays(7)), null, Instant.now(clock));
+        ApplicationResponse application = approvedApplication(targetId);
+        when(shops.ownershipTransfer(transferId)).thenReturn(Optional.of(transfer));
+        when(shops.ownershipTransferForUpdate(transferId)).thenReturn(Optional.of(transfer));
+        when(shops.findForUpdate(shopId)).thenReturn(Optional.of(shop(shopId, ownerId)));
+        when(shops.memberForUpdate(shopId, targetId)).thenReturn(Optional.of(target));
+        when(shops.memberForUpdate(shopId, ownerId)).thenReturn(Optional.of(previous));
+        when(sellers.approvedApplicationForUserForUpdate(targetId)).thenReturn(Optional.of(application));
+        when(shops.shopRoles()).thenReturn(Map.of("SHOP_OWNER", ownerRole, "SHOP_STAFF", staffRole));
+        when(shops.decideOwnershipTransfer(transferId, "ACCEPTED")).thenReturn(true);
+        when(shops.find(shopId)).thenReturn(Optional.of(shop(shopId, targetId)));
+
+        service.acceptOwnershipTransfer(targetId, transferId);
+
+        verify(shops).removeRole(target.id(), staffRole);
+        verify(shops).addRole(target.id(), ownerRole, targetId);
+        verify(shops).addRole(previous.id(), staffRole, targetId);
+    }
+
     @Test void ownerCannotLeaveWithoutTransferringOwnership() {
         UUID shopId = UUID.randomUUID();
         UUID ownerId = UUID.randomUUID();

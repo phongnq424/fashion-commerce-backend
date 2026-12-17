@@ -65,6 +65,7 @@ public class ReviewService {
     @Transactional
     @PreAuthorize("@platformAuthorization.hasOwnPermission(authentication, 'review.create_own', #buyerId)")
     public ReviewResponse create(UUID buyerId, UUID orderItemId, ReviewRequest request) {
+        validateMedia(buyerId, orderItemId, request.mediaKeys());
         EligibleItem item = reviews.eligibleItem(buyerId, orderItemId).orElseThrow(() ->
                 new ApiException(HttpStatus.UNPROCESSABLE_CONTENT, "REVIEW_NOT_ELIGIBLE",
                         "Only a delivered order item that has not been reviewed can be reviewed"));
@@ -79,8 +80,21 @@ public class ReviewService {
         if (!"PUBLISHED".equals(review.status())) {
             throw new ApiException(HttpStatus.CONFLICT, "REVIEW_NOT_EDITABLE", "Review is not editable");
         }
+        ReviewResponse before = reviews.review(reviewId).orElseThrow(ReviewService::notFound);
+        validateMedia(buyerId, before.orderItemId(), request.mediaKeys());
         reviews.update(reviewId, request);
         return reviews.review(reviewId).orElseThrow(ReviewService::notFound);
+    }
+
+    private static void validateMedia(UUID buyerId, UUID orderItemId, List<String> keys) {
+        if (keys == null) return;
+        String prefix = "cld:public:fashion-commerce/public/reviews/" + buyerId + "/" + orderItemId + "/";
+        for (String key : keys) {
+            if (key.startsWith("cld:") && (!key.startsWith(prefix)
+                    || !key.matches("cld:public:[a-zA-Z0-9_./-]+\\.(jpg|png)"))) {
+                throw new ApiException(HttpStatus.BAD_REQUEST, "REVIEW_MEDIA_INVALID", "Invalid review image");
+            }
+        }
     }
 
     @Transactional

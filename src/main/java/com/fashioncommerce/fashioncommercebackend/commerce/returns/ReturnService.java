@@ -49,6 +49,13 @@ public class ReturnService {
     @Transactional
     @PreAuthorize("@platformAuthorization.hasOwnPermission(authentication, 'return.request_own', #buyerId)")
     public ReturnResponse create(UUID buyerId, CreateReturnRequest request) {
+        String evidencePrefix = "cld:private:fashion-commerce/private/returns/" + buyerId + "/"
+                + request.shopOrderId() + "/";
+        if (request.evidenceKeys() != null && request.evidenceKeys().stream().anyMatch(key ->
+                !key.startsWith(evidencePrefix) || !key.matches("cld:private:[a-zA-Z0-9_./-]+\\.(jpg|png)"))) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "RETURN_EVIDENCE_INVALID",
+                    "Upload private evidence for this shop order");
+        }
         ReturnableOrder order = returns.returnableOrder(buyerId, request.shopOrderId())
                 .orElseThrow(ReturnService::notEligible);
         if (!Set.of("COMPLETED", "RETURNED").contains(order.status())

@@ -8,6 +8,7 @@ import com.fashioncommerce.fashioncommercebackend.commerce.returns.ReturnDtos.Re
 import com.fashioncommerce.fashioncommercebackend.commerce.returns.ReturnDtos.ReturnResponse;
 import com.fashioncommerce.fashioncommercebackend.commerce.returns.ReturnDtos.ReturnSummaryResponse;
 import com.fashioncommerce.fashioncommercebackend.common.response.SliceResponse;
+import com.fashioncommerce.fashioncommercebackend.common.asset.MediaUploadService.MediaResponse;
 import com.fashioncommerce.fashioncommercebackend.security.principal.CurrentIdentity;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
@@ -20,6 +21,8 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.bind.annotation.RequestPart;
+import org.springframework.web.multipart.MultipartFile;
 
 import java.util.UUID;
 
@@ -27,9 +30,29 @@ import java.util.UUID;
 @RequestMapping("/api/v1")
 public class ReturnController {
     private final ReturnService service;
+    private final ReturnMediaService media;
 
-    public ReturnController(ReturnService service) {
+    public ReturnController(ReturnService service, ReturnMediaService media) {
         this.service = service;
+        this.media = media;
+    }
+
+    @PostMapping(value = "/shop-orders/{shopOrderId}/return-evidence", consumes = "multipart/form-data")
+    public MediaResponse uploadEvidence(Authentication authentication, @PathVariable UUID shopOrderId,
+                                        @RequestPart("file") MultipartFile file) {
+        return media.upload(userId(authentication), shopOrderId, file);
+    }
+
+    @GetMapping("/returns/{returnId}/evidence/{index}/url")
+    public MediaResponse buyerEvidenceUrl(Authentication authentication, @PathVariable UUID returnId,
+                                          @PathVariable int index) {
+        return media.buyerUrl(userId(authentication), returnId, index);
+    }
+
+    @GetMapping("/shops/{shopId}/returns/{returnId}/evidence/{index}/url")
+    public MediaResponse shopEvidenceUrl(@PathVariable UUID shopId, @PathVariable UUID returnId,
+                                         @PathVariable int index) {
+        return media.shopUrl(shopId, returnId, index);
     }
 
     @PostMapping("/returns")
