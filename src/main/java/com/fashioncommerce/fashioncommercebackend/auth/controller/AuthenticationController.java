@@ -43,6 +43,12 @@ public class AuthenticationController {
         return ResponseEntity.noContent().cacheControl(CacheControl.noStore()).build();
     }
 
+    @PostMapping("/password-reset/verify")
+    public ResponseEntity<PasswordResetVerificationResponse> verifyPasswordResetOtp(
+            @Valid @RequestBody VerifyPasswordResetOtpRequest request) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(service.verifyPasswordResetOtp(request));
+    }
+
     @PostMapping("/login")
     public ResponseEntity<TokenResponse> login(@Valid @RequestBody LoginRequest request,
                                                @RequestHeader(value = "X-Device-Label", required = false) String deviceLabel,

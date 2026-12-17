@@ -183,17 +183,33 @@ class SecurityHttpTests {
     }
     @Test void passwordResetOtpAndResetArePublic() throws Exception {
         when(authentication.requestPasswordResetOtp(any())).thenReturn(new OtpChallengeResponse(300, 60));
+        when(authentication.verifyPasswordResetOtp(any()))
+                .thenReturn(new PasswordResetVerificationResponse(REGISTRATION_TOKEN, 600));
         mvc.perform(post("/api/v1/auth/password-reset/otp").contentType(MediaType.APPLICATION_JSON).content("""
                 {"identifier":"0901234567"}
                 """))
                 .andExpect(status().isAccepted())
                 .andExpect(jsonPath("$.expiresIn").value(300));
 
+        mvc.perform(post("/api/v1/auth/password-reset/verify").contentType(MediaType.APPLICATION_JSON).content("""
+                {"identifier":"me@example.com","otp":"123456"}
+                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.resetToken").value(REGISTRATION_TOKEN));
+
+        mvc.perform(post("/api/v1/auth/password-reset").contentType(MediaType.APPLICATION_JSON).content("""
+                {"resetToken":"%s","newPassword":"NewStrongPassword456"}
+                """.formatted(REGISTRATION_TOKEN)))
+                .andExpect(status().isNoContent());
+        verify(authentication).verifyPasswordResetOtp(any());
+        verify(authentication).resetPassword(any());
+    }
+    @Test void passwordResetCannotUseOtpWithoutVerificationProof() throws Exception {
         mvc.perform(post("/api/v1/auth/password-reset").contentType(MediaType.APPLICATION_JSON).content("""
                 {"identifier":"me@example.com","otp":"123456","newPassword":"NewStrongPassword456"}
                 """))
-                .andExpect(status().isNoContent());
-        verify(authentication).resetPassword(any());
+                .andExpect(status().isBadRequest());
+        verify(authentication, never()).resetPassword(any());
     }
     @Test void validRegistrationIsPublicAndReturns201() throws Exception {
         when(authentication.register(any())).thenReturn(new UserResponse(userId, "me@example.com", "+84901234567", "Me", "ACTIVE", Instant.now(), List.of("CUSTOMER")));

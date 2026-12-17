@@ -3,6 +3,7 @@ package com.fashioncommerce.fashioncommercebackend.auth.service;
 import com.fashioncommerce.fashioncommercebackend.auth.dto.*;
 import com.fashioncommerce.fashioncommercebackend.auth.otp.RegistrationOtpService;
 import com.fashioncommerce.fashioncommercebackend.auth.otp.RegistrationTokenService;
+import com.fashioncommerce.fashioncommercebackend.auth.otp.PasswordResetTokenService;
 import com.fashioncommerce.fashioncommercebackend.authorization.repository.AuthorizationRepository;
 import com.fashioncommerce.fashioncommercebackend.common.exception.ApiException;
 import com.fashioncommerce.fashioncommercebackend.security.config.SecurityProperties;
@@ -30,6 +31,7 @@ public class AuthenticationService {
     private final SecurityProperties properties;
     private final RegistrationOtpService registrationOtps;
     private final RegistrationTokenService registrationTokens;
+    private final PasswordResetTokenService passwordResetTokens;
     private final Clock clock;
     private final String dummyHash;
 
@@ -37,12 +39,14 @@ public class AuthenticationService {
                                  RevokedAccessTokenRepository revokedAccessTokens,
                                  AuthorizationRepository authorization, PasswordEncoder passwords, TokenService tokens,
                                  SecurityProperties properties, RegistrationOtpService registrationOtps,
-                                 RegistrationTokenService registrationTokens, Clock clock) {
+                                 RegistrationTokenService registrationTokens, PasswordResetTokenService passwordResetTokens,
+                                 Clock clock) {
         this.users = users; this.credentials = credentials; this.sessions = sessions;
         this.revokedAccessTokens = revokedAccessTokens; this.authorization = authorization;
         this.passwords = passwords; this.tokens = tokens; this.properties = properties;
         this.registrationOtps = registrationOtps; this.clock = clock;
         this.registrationTokens = registrationTokens;
+        this.passwordResetTokens = passwordResetTokens;
         dummyHash = passwords.encode(UUID.randomUUID().toString());
     }
 
@@ -60,6 +64,14 @@ public class AuthenticationService {
         String subject = passwordResetSubject(deliver ? user : null, request.identifier());
         // Keep the response identical for existing and unknown accounts.
         return registrationOtps.requestPasswordReset(subject, deliver);
+    }
+
+    public PasswordResetVerificationResponse verifyPasswordResetOtp(VerifyPasswordResetOtpRequest request) {
+        User user = findForPasswordResetRequest(request.identifier());
+        String subject = passwordResetSubject(user != null && user.isActive() ? user : null, request.identifier());
+        registrationOtps.verifyPasswordResetAndConsume(subject, request.otp());
+        if (user == null || !user.isActive()) throw invalidPasswordResetOtp();
+        return passwordResetTokens.issue(user.getId());
     }
 
     public RegistrationVerificationResponse verifyRegistrationEmail(VerifyRegistrationEmailRequest request) {
@@ -117,12 +129,9 @@ public class AuthenticationService {
 
     @Transactional
     public void resetPassword(PasswordResetRequest request) {
-        User user = findForLogin(request.identifier());
-        String subject = passwordResetSubject(user != null && user.isActive() ? user : null, request.identifier());
-        registrationOtps.verifyPasswordResetAndConsume(subject, request.otp());
-        if (user == null || !user.isActive()) throw invalidPasswordResetOtp();
-
-        UserCredential credential = credentials.findById(user.getId()).orElseThrow(AuthenticationService::invalidPasswordResetOtp);
+        UUID userId = passwordResetTokens.consume(request.resetToken());
+        User user = users.lockById(userId).filter(User::isActive).orElseThrow(AuthenticationService::invalidPasswordResetToken);
+        UserCredential credential = credentials.findById(user.getId()).orElseThrow(AuthenticationService::invalidPasswordResetToken);
         Instant now = clock.instant();
         credential.changePassword(passwords.encode(request.newPassword()), now);
         sessions.revokeAllByUserId(user.getId(), now);
@@ -200,6 +209,11 @@ public class AuthenticationService {
 
     private static ApiException invalidPasswordResetOtp() {
         return new ApiException(HttpStatus.BAD_REQUEST, "AUTH_OTP_INVALID_OR_EXPIRED", "OTP is invalid or expired");
+    }
+
+    private static ApiException invalidPasswordResetToken() {
+        return new ApiException(HttpStatus.BAD_REQUEST, "AUTH_PASSWORD_RESET_TOKEN_INVALID_OR_EXPIRED",
+                "Password reset verification has expired or was already used; request a new code");
     }
 
     private static ApiException invalidRefresh() {

@@ -3,6 +3,7 @@ package com.fashioncommerce.fashioncommercebackend.auth.service;
 import com.fashioncommerce.fashioncommercebackend.auth.dto.*;
 import com.fashioncommerce.fashioncommercebackend.auth.otp.RegistrationOtpService;
 import com.fashioncommerce.fashioncommercebackend.auth.otp.RegistrationTokenService;
+import com.fashioncommerce.fashioncommercebackend.auth.otp.PasswordResetTokenService;
 import com.fashioncommerce.fashioncommercebackend.authorization.repository.AuthorizationRepository;
 import com.fashioncommerce.fashioncommercebackend.common.exception.ApiException;
 import com.fashioncommerce.fashioncommercebackend.security.config.SecurityProperties;
@@ -26,6 +27,7 @@ class AuthenticationServiceTests {
     private final TokenService tokens = mock(TokenService.class);
     private final RegistrationOtpService registrationOtps = mock(RegistrationOtpService.class);
     private final RegistrationTokenService registrationTokens = mock(RegistrationTokenService.class);
+    private final PasswordResetTokenService passwordResetTokens = mock(PasswordResetTokenService.class);
     private static final String PROOF = "a".repeat(43);
     private final BCryptPasswordEncoder passwords = new BCryptPasswordEncoder(4);
     private final Instant now = Instant.parse("2026-10-21T07:00:00Z");
@@ -38,7 +40,8 @@ class AuthenticationServiceTests {
     @BeforeEach void setup() {
         var properties = new SecurityProperties(new SecurityProperties.Jwt("test", "unused", Duration.ofMinutes(15)), Duration.ofDays(14), List.of());
         service = new AuthenticationService(users, credentials, sessions, revokedAccessTokens, authorization,
-                passwords, tokens, properties, registrationOtps, registrationTokens, Clock.fixed(now, ZoneOffset.UTC));
+                passwords, tokens, properties, registrationOtps, registrationTokens, passwordResetTokens,
+                Clock.fixed(now, ZoneOffset.UTC));
         lenient().when(registrationTokens.withVerifiedEmail(anyString(), any())).thenAnswer(invocation -> {
             java.util.function.Function<String, ?> action = invocation.getArgument(1);
             return action.apply("customer@example.com");
@@ -167,19 +170,58 @@ class AuthenticationServiceTests {
         verify(users, never()).lockByPhone(any());
         verify(users, never()).lockByEmail(any());
     }
-    @Test void resetPasswordRequiresOtpChangesHashClearsLockAndRevokesSessions() {
-        when(users.lockByEmail("customer@example.com")).thenReturn(Optional.of(user));
+    @Test void passwordResetVerificationConsumesOtpAndIssuesProofForMatchingAccount() {
+        when(users.findByEmailIgnoreCase("customer@example.com")).thenReturn(Optional.of(user));
+        var proof = new PasswordResetVerificationResponse(PROOF, 600);
+        when(passwordResetTokens.issue(id)).thenReturn(proof);
+
+        assertThat(service.verifyPasswordResetOtp(new VerifyPasswordResetOtpRequest("CUSTOMER@example.com", "123456")))
+                .isEqualTo(proof);
+        var order = inOrder(registrationOtps, passwordResetTokens);
+        order.verify(registrationOtps).verifyPasswordResetAndConsume("customer@example.com", "123456");
+        order.verify(passwordResetTokens).issue(id);
+        verifyNoInteractions(credentials, sessions);
+    }
+    @Test void invalidPasswordResetOtpCannotIssueProof() {
+        when(users.findByEmailIgnoreCase("customer@example.com")).thenReturn(Optional.of(user));
+        doThrow(new ApiException(org.springframework.http.HttpStatus.BAD_REQUEST,
+                "AUTH_OTP_INVALID_OR_EXPIRED", "Invalid OTP"))
+                .when(registrationOtps).verifyPasswordResetAndConsume(anyString(), anyString());
+
+        assertThatThrownBy(() -> service.verifyPasswordResetOtp(
+                new VerifyPasswordResetOtpRequest("customer@example.com", "000000")))
+                .isInstanceOf(ApiException.class);
+        verifyNoInteractions(passwordResetTokens, credentials, sessions);
+    }
+    @Test void unknownAccountCannotReceivePasswordResetProof() {
+        assertThatThrownBy(() -> service.verifyPasswordResetOtp(
+                new VerifyPasswordResetOtpRequest("missing@example.com", "123456")))
+                .isInstanceOf(ApiException.class);
+        verify(registrationOtps).verifyPasswordResetAndConsume("missing@example.com", "123456");
+        verifyNoInteractions(passwordResetTokens, credentials, sessions);
+    }
+    @Test void resetPasswordRequiresProofChangesHashClearsLockAndRevokesSessions() {
+        when(passwordResetTokens.consume(PROOF)).thenReturn(id);
+        when(users.lockById(id)).thenReturn(Optional.of(user));
         when(credentials.findById(id)).thenReturn(Optional.of(credential));
         for (int i = 0; i < 5; i++) credential.failed(now.minusSeconds(1));
 
-        service.resetPassword(new PasswordResetRequest("CUSTOMER@example.com", "123456", "NewStrongPassword456"));
+        service.resetPassword(new PasswordResetRequest(PROOF, "NewStrongPassword456"));
 
-        verify(registrationOtps).verifyPasswordResetAndConsume("customer@example.com", "123456");
+        verify(passwordResetTokens).consume(PROOF);
+        verifyNoInteractions(registrationOtps);
         verify(sessions).revokeAllByUserId(id, now);
         assertThat(passwords.matches("NewStrongPassword456", credential.getPasswordHash())).isTrue();
         assertThat(credential.getPasswordChangedAt()).isEqualTo(now);
         assertThat(credential.getFailedAttempts()).isZero();
         assertThat(credential.getLockedUntil()).isNull();
+    }
+    @Test void missingOrUsedPasswordResetProofCannotChangePassword() {
+        when(passwordResetTokens.consume(PROOF)).thenThrow(new ApiException(org.springframework.http.HttpStatus.BAD_REQUEST,
+                "AUTH_PASSWORD_RESET_TOKEN_INVALID_OR_EXPIRED", "Expired proof"));
+        assertThatThrownBy(() -> service.resetPassword(new PasswordResetRequest(PROOF, "NewStrongPassword456")))
+                .isInstanceOf(ApiException.class).hasMessage("Expired proof");
+        verifyNoInteractions(users, credentials, sessions);
     }
     @Test void wrongPasswordCountsAttemptsAndLocksAfterFive() {
         knownUser();

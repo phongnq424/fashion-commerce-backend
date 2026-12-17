@@ -63,6 +63,7 @@ Offset pagination mặc định `limit=20&offset=0`. Public product dùng opaque
 | POST | `/auth/register/verify` | Public | `VerifyRegistrationEmailRequest` | `200 RegistrationVerificationResponse` |
 | POST | `/auth/register` | Public | `RegisterRequest` | `201 UserResponse` |
 | POST | `/auth/password-reset/otp` | Public | `PasswordResetOtpRequest` | `202 OtpChallengeResponse` |
+| POST | `/auth/password-reset/verify` | Public | `VerifyPasswordResetOtpRequest` | `200 PasswordResetVerificationResponse` |
 | POST | `/auth/password-reset` | Public | `PasswordResetRequest` | `204` |
 | POST | `/auth/login` | Public | `LoginRequest` | `200 TokenResponse` |
 | POST | `/auth/refresh` | Public | `RefreshRequest` | `200 TokenResponse` |
@@ -106,9 +107,18 @@ interface PasswordResetOtpRequest {
   identifier: string;          // email hoặc số điện thoại Việt Nam
 }
 
-interface PasswordResetRequest {
+interface VerifyPasswordResetOtpRequest {
   identifier: string;
-  otp: string;                 // đúng 6 chữ số
+  otp: string;                  // đúng 6 chữ số
+}
+
+interface PasswordResetVerificationResponse {
+  resetToken: string;           // proof dùng một lần, không phải access token
+  expiresIn: number;           // giây; mặc định 600
+}
+
+interface PasswordResetRequest {
+  resetToken: string;
   newPassword: string;
 }
 
@@ -150,11 +160,13 @@ Mật khẩu cần ít nhất 12 Unicode code point, có chữ và số, tối �
 
 Luồng quên mật khẩu: gọi `/auth/password-reset/otp` với email hoặc số điện thoại. Backend luôn trả cùng một
 response để không làm lộ tài khoản có tồn tại hay không; nếu tài khoản hợp lệ, OTP được gửi tới email đã đăng ký.
-Sau đó gọi `/auth/password-reset` với cùng tài khoản, OTP và mật khẩu mới. OTP chỉ dùng một lần; reset thành công
-thu hồi toàn bộ refresh session cũ và trả `204`.
+Sau đó gọi `/auth/password-reset/verify` với cùng tài khoản và OTP. Backend xác thực và tiêu thụ OTP một lần,
+trả `resetToken` có hạn 10 phút. Chỉ sau bước này mới gọi `/auth/password-reset` với `resetToken` và mật khẩu mới.
+Token chỉ dùng một lần; reset thành công thu hồi toàn bộ refresh session cũ và trả `204`.
 
 Lỗi riêng: `400 AUTH_OTP_INVALID_OR_EXPIRED`, `409 AUTH_PHONE_EXISTS`, `409 AUTH_EMAIL_EXISTS`,
 `400 AUTH_REGISTRATION_TOKEN_INVALID_OR_EXPIRED`, `409 AUTH_REGISTRATION_IN_PROGRESS`,
+`400 AUTH_PASSWORD_RESET_TOKEN_INVALID_OR_EXPIRED`,
 `503 AUTH_OTP_TEMPORARILY_UNAVAILABLE`,
 `429 AUTH_OTP_RESEND_TOO_SOON`, `429 AUTH_OTP_DAILY_LIMIT`, `503 AUTH_OTP_DELIVERY_FAILED`,
 `503 AUTH_EMAIL_NOT_CONFIGURED`.
