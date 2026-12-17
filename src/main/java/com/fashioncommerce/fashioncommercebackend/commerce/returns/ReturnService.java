@@ -13,6 +13,7 @@ import com.fashioncommerce.fashioncommercebackend.commerce.returns.ReturnReposit
 import com.fashioncommerce.fashioncommercebackend.commerce.returns.ReturnRepository.ReturnState;
 import com.fashioncommerce.fashioncommercebackend.commerce.returns.ReturnRepository.ReturnableItem;
 import com.fashioncommerce.fashioncommercebackend.commerce.returns.ReturnRepository.ReturnableOrder;
+import com.fashioncommerce.fashioncommercebackend.commerce.completion.ClaimWindowPolicy;
 import com.fashioncommerce.fashioncommercebackend.common.exception.ApiException;
 import com.fashioncommerce.fashioncommercebackend.common.notification.NotificationRepository;
 import com.fashioncommerce.fashioncommercebackend.common.response.SliceResponse;
@@ -39,11 +40,14 @@ public class ReturnService {
     private final NotificationRepository notifications;
     private final FinancePostingService finance;
 
+    private final ClaimWindowPolicy claimWindow;
+
     public ReturnService(ReturnRepository returns, NotificationRepository notifications,
-                         FinancePostingService finance) {
+                         FinancePostingService finance, ClaimWindowPolicy claimWindow) {
         this.returns = returns;
         this.notifications = notifications;
         this.finance = finance;
+        this.claimWindow = claimWindow;
     }
 
     @Transactional
@@ -58,12 +62,7 @@ public class ReturnService {
         }
         ReturnableOrder order = returns.returnableOrder(buyerId, request.shopOrderId())
                 .orElseThrow(ReturnService::notEligible);
-        if (!Set.of("COMPLETED", "RETURNED").contains(order.status())
-                || order.completedAt() == null
-                || order.returnDays() == 0
-                || Instant.now().isAfter(order.completedAt().plusSeconds(order.returnDays() * 86_400L))) {
-            throw notEligible();
-        }
+        requireClaimWindow(order);
 
         Map<UUID, Integer> requestedQuantities = new LinkedHashMap<>();
         for (ReturnItemRequest item : request.items()) {
@@ -265,6 +264,14 @@ public class ReturnService {
     private static void validatePage(int limit, int offset) {
         if (limit < 1 || limit > 100 || offset < 0) {
             throw badRequest("PAGINATION_INVALID", "Invalid pagination");
+        }
+    }
+
+    /** Shared with return evidence uploads: delivered, not confirmed by the buyer, inside the claim window. */
+    public void requireClaimWindow(ReturnableOrder order) {
+        if (!Set.of("DELIVERED", "COMPLETED", "RETURNED").contains(order.status())
+                || !claimWindow.isOpen(order.completedAt(), order.returnDays(), Instant.now())) {
+            throw notEligible();
         }
     }
 

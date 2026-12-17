@@ -8,7 +8,9 @@ import java.util.UUID;
 
 @Entity
 @Table(name = "user_sessions")
-public class UserSession {
+public class UserSession implements org.springframework.data.domain.Persistable<UUID> {
+    // Assigned UUIDs otherwise cause save() to SELECT then merge even for a brand-new login.
+    @Transient private boolean newSession = true;
     @Id private UUID id;
     @Column(name = "user_id", nullable = false) private UUID userId;
     @JdbcTypeCode(SqlTypes.CHAR)
@@ -32,6 +34,8 @@ public class UserSession {
         this.deviceLabel = deviceLabel; this.userAgent = userAgent;
     }
     public UUID getId() { return id; }
+    @Override @Transient public boolean isNew() { return newSession; }
+    @PostLoad @PostPersist void markStored() { newSession = false; }
     public UUID getUserId() { return userId; }
     public String getRefreshTokenHash() { return refreshTokenHash; }
     public Instant getExpiresAt() { return expiresAt; }

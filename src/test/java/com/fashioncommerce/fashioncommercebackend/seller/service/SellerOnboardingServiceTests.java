@@ -53,7 +53,10 @@ class SellerOnboardingServiceTests {
                 null, null, Map.of(), "invoice@example.com", null, "DRAFT", null, null, null)));
 
         assertThatThrownBy(() -> service.submitIdentity(userId, row.id(),
-                new IdentityVerificationRequest("Tran Van B", "1234", "front", "back", "selfie")))
+                new IdentityVerificationRequest("Tran Van B", "1234",
+                        "cld:private:fashion-commerce/private/sellers/" + userId + "/onboarding/" + row.id() + "/front/test.jpg",
+                        "cld:private:fashion-commerce/private/sellers/" + userId + "/onboarding/" + row.id() + "/back/test.jpg",
+                        "cld:private:fashion-commerce/private/sellers/" + userId + "/onboarding/" + row.id() + "/selfie/test.jpg")))
                 .isInstanceOfSatisfying(ApiException.class,
                         ex -> assertThat(ex.getCode()).isEqualTo("IDENTITY_LEGAL_NAME_MISMATCH"));
         verify(onboardings, never()).saveIdentity(any(), any());

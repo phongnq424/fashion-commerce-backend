@@ -4,11 +4,10 @@ import com.fashioncommerce.fashioncommercebackend.authorization.repository.Autho
 import com.fashioncommerce.fashioncommercebackend.security.principal.CurrentIdentity;
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 import java.util.UUID;
 
 @Service("platformAuthorization")
-@Transactional(readOnly = true)
+// JDBC permission reads need no separate JPA transaction. Existing caller transactions still apply.
 public class PlatformAuthorizationService {
     private final AuthorizationRepository repository;
     public PlatformAuthorizationService(AuthorizationRepository repository) { this.repository = repository; }

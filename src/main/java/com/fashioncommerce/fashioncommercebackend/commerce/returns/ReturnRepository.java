@@ -18,7 +18,11 @@ public class ReturnRepository {
     public Optional<ReturnableOrder> returnableOrder(UUID buyerId,UUID shopOrderId){
         return jdbc.query("""
             select so.id shop_order_id,so.order_id,so.shop_id,so.shop_order_number,so.status,
-                   so.completed_at,o.buyer_id,o.payment_method,coalesce(ss.return_window_days,7) return_window_days,
+                   -- Claim window starts at carrier-verified delivery; buyer confirmation closes it.
+                   case when so.buyer_received_confirmed_at is not null then null
+                        else coalesce((select sh.delivered_at from shipments sh where sh.shop_order_id=so.id),
+                                      so.completed_at) end completed_at,
+                   o.buyer_id,o.payment_method,coalesce(ss.return_window_days,7) return_window_days,
                    pi.id payment_id,pi.status payment_status,
                    (select c.status from cod_collections c where c.shop_order_id=so.id) cod_status
             from shop_orders so join orders o on o.id=so.order_id

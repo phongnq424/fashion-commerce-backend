@@ -42,10 +42,8 @@ public class ProductService {
         this.notifications = notifications;
     }
 
-    @Transactional(readOnly = true)
     public List<CategoryResponse> categories() { return products.categories(); }
 
-    @Transactional(readOnly = true)
     public List<BrandResponse> brands() { return products.brands(); }
 
     @Transactional
@@ -76,7 +74,6 @@ public class ProductService {
         return products.response(row);
     }
 
-    @Transactional(readOnly = true)
     public CursorPageResponse<PublicProductSummaryResponse> publicProducts(PublicProductQuery query) {
         validateCatalogQuery(query);
         ProductSort sort = query.sort() == null ? ProductSort.NEWEST : query.sort();

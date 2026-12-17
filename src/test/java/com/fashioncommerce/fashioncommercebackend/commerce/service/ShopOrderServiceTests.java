@@ -72,57 +72,6 @@ class ShopOrderServiceTests {
     }
 
     @Test
-    void dispatchUsesConfiguredPickupAndRecipientSnapshot() {
-        ShopOrderStateRow state = state("READY_TO_SHIP");
-        OriginConfiguration origin = new OriginConfiguration("GHN", Map.of("addressDetail", "Warehouse"));
-        ShopOrderDetailResponse detail = detail("READY_TO_SHIP");
-        when(shopOrders.forUpdate(shopId, shopOrderId)).thenReturn(Optional.of(state));
-        when(shopOrders.origin(shopId, "GHN")).thenReturn(origin);
-        when(shopOrders.detail(shopId, shopOrderId)).thenReturn(Optional.of(detail));
-        when(shopOrders.synchronizeOrder(orderId, actor, "Shop dispatched the order"))
-                .thenReturn(new AggregateResult(buyer, "PROCESSING", "SHIPPED", 230_000));
-
-        service.dispatch(actor, shopId, shopOrderId,
-                new DispatchShopOrderRequest("GHN", "EXPRESS", "TRACK-1", Instant.now().plusSeconds(86_400)));
-
-        verify(shopOrders).dispatch(eq(state), eq(origin), eq(detail.recipient()), eq("EXPRESS"), eq("TRACK-1"),
-                any(Instant.class), eq(actor), any(Instant.class));
-        verify(notifications).create(eq(buyer), eq("ORDER_SHIPPED"), anyString(), contains("GHN"), anyMap());
-    }
-
-    @Test
-    void deliveredShipmentCompletesShopOrderAndSynchronizesParent() {
-        ShopOrderStateRow state = state("SHIPPED");
-        ShipmentStateRow shipment = new ShipmentStateRow(UUID.randomUUID(), shopOrderId, "OUT_FOR_DELIVERY");
-        when(shopOrders.forUpdate(shopId, shopOrderId)).thenReturn(Optional.of(state));
-        when(shopOrders.shipmentForUpdate(shopOrderId)).thenReturn(Optional.of(shipment));
-        when(shopOrders.detail(shopId, shopOrderId)).thenReturn(Optional.of(detail("COMPLETED")));
-        when(shopOrders.synchronizeOrder(orderId, actor, "Shipment delivered"))
-                .thenReturn(new AggregateResult(buyer, "SHIPPED", "COMPLETED", 230_000));
-
-        service.updateShipmentStatus(actor, shopId, shopOrderId,
-                new UpdateShipmentStatusRequest(ShipmentStatus.DELIVERED, "HCM", "Received", Instant.now()));
-
-        verify(shopOrders).updateShipment(eq(shipment), eq("DELIVERED"), eq("HCM"), eq("Received"), any());
-        verify(shopOrders).transition(state, "COMPLETED", actor, "Shipment delivered");
-        verify(notifications).create(eq(buyer), eq("ORDER_DELIVERED"), anyString(), anyString(), anyMap());
-    }
-
-    @Test
-    void rejectsInvalidShipmentTransition() {
-        ShopOrderStateRow state = state("SHIPPED");
-        when(shopOrders.forUpdate(shopId, shopOrderId)).thenReturn(Optional.of(state));
-        when(shopOrders.shipmentForUpdate(shopOrderId)).thenReturn(Optional.of(
-                new ShipmentStateRow(UUID.randomUUID(), shopOrderId, "PICKED_UP")));
-
-        assertThatThrownBy(() -> service.updateShipmentStatus(actor, shopId, shopOrderId,
-                new UpdateShipmentStatusRequest(ShipmentStatus.DELIVERED, null, null, null)))
-                .isInstanceOfSatisfying(ApiException.class,
-                        ex -> assertThat(ex.getCode()).isEqualTo("SHIPMENT_TRANSITION_INVALID"));
-        verify(shopOrders, never()).updateShipment(any(), anyString(), any(), any(), any());
-    }
-
-    @Test
     void rejectsUnknownListStatusBeforeQueryingDatabase() {
         assertThatThrownBy(() -> service.list(shopId, "unknown", 20, 0))
                 .isInstanceOfSatisfying(ApiException.class,

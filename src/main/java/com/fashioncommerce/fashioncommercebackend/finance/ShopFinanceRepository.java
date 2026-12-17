@@ -18,6 +18,13 @@ public class ShopFinanceRepository {
                 Boolean.class, shopId));
     }
 
+    /** All configured shipping modes are sandbox data and never touch the payable ledger. */
+    public boolean sandboxShopOrder(UUID shopOrderId) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("""
+                select exists(select 1 from shipments where shop_order_id=? and provider_mode in ('MOCK','GHN_STAGING','MANUAL'))
+                """, Boolean.class, shopOrderId));
+    }
+
     public void ensureShop(UUID shopId) {
         jdbc.update("insert into shop_finance_settings(shop_id) select id from shops where id=? on conflict do nothing", shopId);
         jdbc.update("insert into shop_finance_accounts(shop_id) select id from shops where id=? on conflict do nothing", shopId);

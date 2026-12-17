@@ -40,7 +40,8 @@ import static org.assertj.core.api.Assertions.*;
         "spring.config.import=",
         "spring.datasource.url=jdbc:postgresql://${TEST_DB_HOST}/${TEST_DB_NAME}?sslmode=require",
         "spring.datasource.username=${TEST_DB_USERNAME}", "spring.datasource.password=${TEST_DB_PASSWORD}",
-        "spring.flyway.enabled=true", "spring.jpa.hibernate.ddl-auto=validate"
+        "spring.flyway.enabled=true", "spring.jpa.hibernate.ddl-auto=validate",
+        "app.scheduling.enabled=false"
 })
 @ContextConfiguration(initializers = IsolatedDatabaseInitializer.class)
 @Transactional
@@ -65,7 +66,13 @@ class FashionCommerceBackendApplicationTests {
     @Autowired com.fashioncommerce.fashioncommercebackend.commerce.service.OrderService orderService;
     @Autowired com.fashioncommerce.fashioncommercebackend.commerce.repository.OrderRepository orderRepository;
     @Autowired com.fashioncommerce.fashioncommercebackend.commerce.repository.ShopOrderRepository fulfillment;
+    @Autowired com.fashioncommerce.fashioncommercebackend.commerce.shipping.ShippingRepository shippingRepository;
     @Autowired com.fashioncommerce.fashioncommercebackend.shop.repository.ShopRepository shopProfiles;
+    @Autowired com.fashioncommerce.fashioncommercebackend.commerce.shipping.ShippingBookingService shippingBookings;
+    @Autowired com.fashioncommerce.fashioncommercebackend.commerce.shipping.ShippingOperationsService shippingOperations;
+    @Autowired com.fashioncommerce.fashioncommercebackend.commerce.cod.CodOperationsService codOperations;
+    @Autowired com.fashioncommerce.fashioncommercebackend.commerce.completion.OrderCompletionService completion;
+    @Autowired com.fashioncommerce.fashioncommercebackend.finance.settlement.SettlementReleaseService settlementReleases;
 
     @DynamicPropertySource static void key(DynamicPropertyRegistry properties) {
         byte[] bytes = new byte[32]; new SecureRandom().nextBytes(bytes);
@@ -89,7 +96,7 @@ class FashionCommerceBackendApplicationTests {
     }
 
     @Test void contextLoadsWithAllMigrationsAndValidatedEntityMappings() {
-        assertThat(jdbc.queryForObject("select count(*) from flyway_schema_history where success and version in ('1','1.1','2','3','4','5','6','7','8','9','10','11','12','13','14','15','16','17','18','19','20','21','22','23','24','25')", Integer.class)).isEqualTo(26);
+        assertThat(jdbc.queryForObject("select count(*) from flyway_schema_history where success and version in ('1','1.1','2','3','4','5','6','7','8','9','10','11','12','13','14','15','16','17','18','19','20','21','22','23','24','25','26','27','28','29')", Integer.class)).isEqualTo(30);
     }
     @Test void registrationPersistsCredentialCustomerAndVerifiedEmail() {
         UserResponse user = newUser();
@@ -281,9 +288,12 @@ class FashionCommerceBackendApplicationTests {
             UUID shopOrderId = order.shops().getFirst().id();
             jdbc.update("update shop_orders set status='READY_TO_SHIP' where id=?", shopOrderId);
             Instant eta = Instant.now().plusSeconds(172800).truncatedTo(java.time.temporal.ChronoUnit.MICROS);
-            fulfillment.dispatch(fulfillment.forUpdate(shopId, shopOrderId).orElseThrow(),
-                    new com.fashioncommerce.fashioncommercebackend.commerce.repository.ShopOrderRepository.OriginConfiguration(
-                            "GHN", Map.of("addressLine1", "Pickup")), recipient, null, "TRACK-123", eta, buyer.id(), Instant.now());
+            UUID shipmentId = UUID.randomUUID();
+            shippingRepository.insertReservation(shipmentId, shopOrderId, "GHN", Map.of("addressLine1", "Pickup"),
+                    recipient, 30_000, "MOCK", "FCIT" + shopOrderId.toString().replace("-", ""));
+            assertThat(shippingRepository.confirmBooking(shipmentId,
+                    new com.fashioncommerce.fashioncommercebackend.commerce.shipping.ShippingProvider.Booking(
+                            "TRACK-123", 30_000, eta, "ready_to_pick"))).isTrue();
             var shipment = orderRepository.order(buyer.id(), order.id()).orElseThrow().shops().getFirst().shipment();
             assertThat(shipment.trackingNumber()).isEqualTo("TRACK-123");
             assertThat(shipment.estimatedDeliveryAt()).isEqualTo(eta);
@@ -333,6 +343,158 @@ class FashionCommerceBackendApplicationTests {
                 .isEqualTo("READY");
         assertThat(jdbc.queryForObject("select jsonb_array_length(items_snapshot) from checkout_snapshots where id=?",
                 Integer.class, snapshotId)).isEqualTo(1);
+    }
+
+    private <T> T as(UserResponse user, Supplier<T> action) {
+        var previous = org.springframework.security.core.context.SecurityContextHolder.getContext();
+        var context = org.springframework.security.core.context.SecurityContextHolder.createEmptyContext();
+        context.setAuthentication(identity(user));
+        org.springframework.security.core.context.SecurityContextHolder.setContext(context);
+        try { return action.get(); }
+        finally { org.springframework.security.core.context.SecurityContextHolder.setContext(previous); }
+    }
+
+    private record CodFlow(UserResponse buyer, UserResponse staff, UserResponse operator, UserResponse finance,
+                           UUID shopId, UUID orderId, UUID shopOrderId) { }
+
+    private CodFlow packedCodOrder() {
+        UserResponse buyer = newUser(), staff = newUser(), operator = newUser(), financeUser = newUser();
+        UUID shopId = newShop();
+        joinShop(staff.id(), shopId);
+        grant(operator.id(), "PLATFORM_OPERATIONS");
+        grant(financeUser.id(), "PLATFORM_FINANCE_OPERATOR");
+        jdbc.update("insert into shop_settings(shop_id,allow_cod,auto_accept_orders,return_window_days) values(?,true,true,7) "
+                + "on conflict(shop_id) do update set allow_cod=true,auto_accept_orders=true,return_window_days=7", shopId);
+        UUID pickup = UUID.randomUUID();
+        jdbc.update("""
+                insert into shop_pickup_addresses(id,shop_id,contact_name,contact_phone,province_name,ward_name,address_detail,is_default_pickup)
+                values(?,?,'Shop','0901234567','HCM','Ben Nghe','1 Pickup',true)
+                """, pickup, shopId);
+        jdbc.update("insert into shop_shipping_configs(shop_id,provider_id,pickup_address_id) "
+                + "select ?,id,? from shipping_providers where code='GHN'", shopId, pickup);
+
+        String sku = "E2E-" + productIdSuffix();
+        var create = new CreateProductRequest(UUID.fromString("10000000-0000-0000-0000-000000000001"), null, sku,
+                "E2E Shirt", "Shipping flow", null, null, Gender.UNISEX, null, null, List.of(),
+                List.of(new VariantRequest(sku, null, Map.of(), 199_000, null, 250, null, null, null, 10, 0)),
+                List.of(new ImageRequest("https://cdn.example/e2e.jpg", "Main", 0, true, null)));
+        UUID productId = products.create(buyer.id(), shopId, create, "e2e-" + productIdSuffix());
+        assertThat(products.publish(productId, 0)).isTrue();
+        UUID variantId = products.response(productId).variants().getFirst().id();
+        var cart = commerce.ensureCart(buyer.id());
+        commerce.insertCartItem(cart.id(), variantId, 1);
+        UUID cartItemId = commerce.cartItems(cart.id()).getFirst().id();
+        var recipient = new RecipientSnapshot("Buyer", "0912345678", "12 Le Loi", null, "Ben Nghe", null, "HCM",
+                null, null, "VN");
+        var item = new CheckoutItemSnapshot(cartItemId, variantId, productId, "E2E Shirt", sku, Map.of(),
+                "https://cdn.example/e2e.jpg", "https://cdn.example/e2e.jpg", 199_000, 1, 199_000);
+        var shopSnapshot = new CheckoutShopSnapshot(shopId, "IT Shop", "shop", 199_000, 30_000, 0, 229_000, List.of(item));
+        UUID snapshotId = commerce.createCheckoutSnapshot(buyer.id(), cart.id(), cart.version(), recipient,
+                List.of(shopSnapshot), List.of(), 199_000, 30_000, 0, 229_000, Instant.now().plusSeconds(900));
+        var order = as(buyer, () -> orderService.place(buyer.id(), "e2e-" + UUID.randomUUID(),
+                new PlaceOrderRequest(snapshotId, PaymentMethod.COD, null, null)));
+        UUID shopOrderId = order.shops().getFirst().id();
+        jdbc.update("update shop_orders set status='READY_TO_SHIP' where id=?", shopOrderId);
+        return new CodFlow(buyer, staff, operator, financeUser, shopId, order.id(), shopOrderId);
+    }
+
+    @Test void deliveryCodReconciliationCompletionAndSettlementAreSeparatedEndToEnd() {
+        CodFlow flow = packedCodOrder();
+        UserResponse buyer = flow.buyer(), staff = flow.staff(), operator = flow.operator(), financeUser = flow.finance();
+        UUID shopId = flow.shopId(), shopOrderId = flow.shopOrderId();
+        var order = new Object() { UUID id() { return flow.orderId(); } };
+        long entriesBefore = jdbc.queryForObject("select count(*) from shop_finance_entries where shop_id=?", Long.class, shopId);
+
+        // Shop staff request a MOCK booking; a double click never creates a second carrier order.
+        var parcel = new com.fashioncommerce.fashioncommercebackend.commerce.shipping.ShippingDtos.ParcelRequest(
+                "GHN", "MOCK", 800, 30, 20, 5, null, null, null, null);
+        var first = as(staff, () -> shippingBookings.request(shopId, shopOrderId, parcel));
+        var second = as(staff, () -> shippingBookings.request(shopId, shopOrderId, parcel));
+        assertThat(second.shipment().id()).isEqualTo(first.shipment().id());
+        assertThat(first.shipment().trackingNumber()).startsWith("MOCK-FC");
+        assertThat(jdbc.queryForObject("select count(*) from shipments where shop_order_id=?", Long.class, shopOrderId)).isOne();
+        UUID shipmentId = first.shipment().id();
+        UUID codId = jdbc.queryForObject("select id from cod_collections where shop_order_id=?", UUID.class, shopOrderId);
+
+        // The shop cannot simulate carrier events, collect COD or reconcile.
+        var simulatePicked = new com.fashioncommerce.fashioncommercebackend.commerce.shipping.ShippingDtos.SimulateEventRequest(
+                "picked", "evt-picked", "Kho HCM", null);
+        assertThatThrownBy(() -> as(staff, () -> shippingOperations.simulate(staff.id(), shipmentId, simulatePicked)))
+                .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+        assertThatThrownBy(() -> as(staff, () -> codOperations.reconcile(staff.id(), codId,
+                new com.fashioncommerce.fashioncommercebackend.commerce.cod.CodPaymentDtos.ReconcileCodCollectionRequest("X", null, null))))
+                .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+
+        // Operations simulate the sandbox carrier; replaying the same event id is harmless.
+        as(operator, () -> shippingOperations.simulate(operator.id(), shipmentId, simulatePicked));
+        as(operator, () -> shippingOperations.simulate(operator.id(), shipmentId, simulatePicked));
+        assertThat(jdbc.queryForObject("select status from shop_orders where id=?", String.class, shopOrderId)).isEqualTo("SHIPPED");
+        as(operator, () -> shippingOperations.simulate(operator.id(), shipmentId,
+                new com.fashioncommerce.fashioncommercebackend.commerce.shipping.ShippingDtos.SimulateEventRequest(
+                        "delivered", "evt-delivered", null, null)));
+        assertThat(jdbc.queryForObject("select status from shop_orders where id=?", String.class, shopOrderId)).isEqualTo("DELIVERED");
+        assertThat(jdbc.queryForObject("select status from cod_collections where id=?", String.class, codId)).isEqualTo("COLLECTED");
+        assertThat(jdbc.queryForObject("select count(*) from shipping_event_inbox where shipment_id=?", Long.class, shipmentId)).isEqualTo(2);
+        assertThatThrownBy(() -> as(operator, () -> codOperations.reconcile(operator.id(), codId,
+                new com.fashioncommerce.fashioncommercebackend.commerce.cod.CodPaymentDtos.ReconcileCodCollectionRequest("X", null, null))))
+                .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+
+        // Finance reconciles; this alone pays nobody.
+        as(financeUser, () -> codOperations.reconcile(financeUser.id(), codId,
+                new com.fashioncommerce.fashioncommercebackend.commerce.cod.CodPaymentDtos.ReconcileCodCollectionRequest(
+                        "SANDBOX-STATEMENT-1", null, "Mock statement")));
+        assertThat(settlementReleases.runOnce().released()).isZero();
+
+        // Buyer confirms receipt: completion is separate from delivery and closes the claim window.
+        as(buyer, () -> { completion.confirmReceived(buyer.id(), order.id(), shopOrderId); return null; });
+        assertThat(jdbc.queryForObject("select status from shop_orders where id=?", String.class, shopOrderId)).isEqualTo("COMPLETED");
+        assertThat(jdbc.queryForObject("select status from orders where id=?", String.class, order.id())).isEqualTo("COMPLETED");
+
+        // The system releases once; sandbox money never reaches the payable ledger.
+        assertThat(settlementReleases.runOnce().released()).isOne();
+        assertThat(settlementReleases.runOnce().released()).isZero();
+        assertThat(jdbc.queryForObject("select ledger_mode from seller_settlement_releases where shop_order_id=?",
+                String.class, shopOrderId)).isEqualTo("SANDBOX_SIMULATED");
+        assertThat(jdbc.queryForObject("select count(*) from shop_finance_entries where shop_id=?", Long.class, shopId))
+                .isEqualTo(entriesBefore);
+    }
+
+    @Test void claimWindowExpiryCompletesAndReleasesOnceButAnOpenReturnBlocksBoth() {
+        CodFlow flow = packedCodOrder();
+        var parcel = new com.fashioncommerce.fashioncommercebackend.commerce.shipping.ShippingDtos.ParcelRequest(
+                "GHN", "MOCK", 500, 20, 20, 5, null, null, null, null);
+        UUID shipmentId = as(flow.staff(), () -> shippingBookings.request(flow.shopId(), flow.shopOrderId(), parcel))
+                .shipment().id();
+        for (String status : List.of("picked", "delivering", "delivered")) {
+            as(flow.operator(), () -> shippingOperations.simulate(flow.operator().id(), shipmentId,
+                    new com.fashioncommerce.fashioncommercebackend.commerce.shipping.ShippingDtos.SimulateEventRequest(
+                            status, null, null, null)));
+        }
+        UUID codId = jdbc.queryForObject("select id from cod_collections where shop_order_id=?", UUID.class, flow.shopOrderId());
+        as(flow.finance(), () -> codOperations.reconcile(flow.finance().id(), codId,
+                new com.fashioncommerce.fashioncommercebackend.commerce.cod.CodPaymentDtos.ReconcileCodCollectionRequest(
+                        "SANDBOX-2", null, null)));
+        // Inside the 7-day window nothing completes or releases.
+        assertThat(settlementReleases.runOnce()).isEqualTo(
+                new com.fashioncommerce.fashioncommercebackend.finance.settlement.SettlementReleaseService.RunResult(0, 0));
+
+        jdbc.update("update shipments set delivered_at=now()-interval '8 days' where id=?", shipmentId);
+        UUID returnId = UUID.randomUUID();
+        jdbc.update("""
+                insert into return_requests(id,order_id,shop_order_id,buyer_id,reason_code,status)
+                values(?,?,?,?,'DAMAGED','REQUESTED')
+                """, returnId, flow.orderId(), flow.shopOrderId(), flow.buyer().id());
+        assertThat(settlementReleases.runOnce().completedOrders()).isZero();
+        assertThat(jdbc.queryForObject("select status from shop_orders where id=?", String.class, flow.shopOrderId()))
+                .isEqualTo("DELIVERED");
+
+        jdbc.update("update return_requests set status='REJECTED' where id=?", returnId);
+        var result = settlementReleases.runOnce();
+        assertThat(result.completedOrders()).isOne();
+        assertThat(result.released()).isOne();
+        assertThat(jdbc.queryForObject("select release_reason from seller_settlement_releases where shop_order_id=?",
+                String.class, flow.shopOrderId())).isEqualTo("CLAIM_WINDOW_EXPIRED");
+        assertThat(settlementReleases.runOnce().released()).isZero();
     }
 
     private String productIdSuffix() {

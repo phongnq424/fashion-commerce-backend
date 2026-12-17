@@ -16,6 +16,13 @@ class AuthorizationServiceTests {
     private final UUID user = UUID.randomUUID();
     private final JwtAuthenticationToken identity = new JwtAuthenticationToken(Jwt.withTokenValue("test").header("alg", "HS256").subject(user.toString()).build(), List.of());
 
+    @Test void permissionRevocationIsVisibleOnTheNextCheckWithoutAnyCache() {
+        when(repository.hasPlatformPermission(user, "seller.review")).thenReturn(true, false);
+        assertThat(platform.hasPermission(identity, "seller.review")).isTrue();
+        assertThat(platform.hasPermission(identity, "seller.review")).isFalse();
+        verify(repository, times(2)).hasPlatformPermission(user, "seller.review");
+    }
+
     @Test void missingPermissionAndUnknownIdentityDenyByDefault() {
         assertThat(platform.hasPermission(identity, "seller.review")).isFalse();
         assertThat(platform.hasPermission(null, "seller.review")).isFalse();

@@ -29,11 +29,7 @@ public class ReturnMediaService {
     public MediaResponse upload(UUID buyerId, UUID shopOrderId, MultipartFile file) {
         ReturnRepository.ReturnableOrder order = returns.returnableOrder(buyerId, shopOrderId)
                 .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "SHOP_ORDER_NOT_FOUND", "Shop order not found"));
-        if (!Set.of("COMPLETED", "RETURNED").contains(order.status()) || order.completedAt() == null
-                || order.returnDays() == 0
-                || Instant.now().isAfter(order.completedAt().plusSeconds(order.returnDays() * 86_400L))) {
-            throw new ApiException(HttpStatus.UNPROCESSABLE_CONTENT, "RETURN_NOT_ELIGIBLE", "Return window has ended");
-        }
+        service.requireClaimWindow(order);
         String key = storage.uploadReturnEvidence(buyerId, shopOrderId, file);
         return new MediaResponse(key, null);
     }

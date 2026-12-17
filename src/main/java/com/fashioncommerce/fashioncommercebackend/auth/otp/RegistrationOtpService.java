@@ -24,6 +24,7 @@ import java.util.function.Consumer;
 
 @Service
 public class RegistrationOtpService {
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(RegistrationOtpService.class);
     private static final SecureRandom RANDOM = new SecureRandom();
     private static final DefaultRedisScript<Long> VERIFY_SCRIPT = new DefaultRedisScript<>("""
             local expected = redis.call('HGET', KEYS[1], 'hash')
@@ -36,14 +37,13 @@ public class RegistrationOtpService {
             if attempts >= tonumber(ARGV[2]) then redis.call('DEL', KEYS[1]) end
             return 0
             """, Long.class);
-    private static final DefaultRedisScript<Long> DAILY_LIMIT_SCRIPT = new DefaultRedisScript<>("""
-            local count = redis.call('INCR', KEYS[1])
-            if count == 1 then redis.call('EXPIRE', KEYS[1], ARGV[1]) end
-            return count
-            """, Long.class);
-    private static final DefaultRedisScript<Long> STORE_SCRIPT = new DefaultRedisScript<>("""
-            redis.call('HSET', KEYS[1], 'hash', ARGV[1], 'attempts', 0)
-            redis.call('PEXPIRE', KEYS[1], ARGV[2])
+    private static final DefaultRedisScript<Long> ISSUE_SCRIPT = new DefaultRedisScript<>("""
+            if not redis.call('SET', KEYS[1], '1', 'NX', 'PX', ARGV[1]) then return -1 end
+            local count = redis.call('INCR', KEYS[2])
+            if count == 1 then redis.call('EXPIRE', KEYS[2], ARGV[2]) end
+            if count > tonumber(ARGV[3]) then return -2 end
+            redis.call('HSET', KEYS[3], 'hash', ARGV[4], 'attempts', 0)
+            redis.call('PEXPIRE', KEYS[3], ARGV[5])
             return 1
             """, Long.class);
 
@@ -85,26 +85,32 @@ public class RegistrationOtpService {
         String subject = subject(value);
         String prefix = "auth:otp:" + purpose;
         String cooldownKey = prefix + ":cooldown:" + subject;
-        Boolean acquired = redis.opsForValue().setIfAbsent(cooldownKey, "1", properties.resendCooldown());
-        if (!Boolean.TRUE.equals(acquired)) {
-            throw new ApiException(HttpStatus.TOO_MANY_REQUESTS, "AUTH_OTP_RESEND_TOO_SOON", "Please wait before requesting another OTP");
-        }
-
         String dailyKey = prefix + ":daily:" + LocalDate.now(clock.withZone(ZoneOffset.UTC)) + ":" + subject;
-        Long count = redis.execute(DAILY_LIMIT_SCRIPT, List.of(dailyKey), Long.toString(java.time.Duration.ofDays(2).toSeconds()));
-        if (count == null || count > properties.dailySendLimit()) {
+        String code = "%06d".formatted(RANDOM.nextInt(1_000_000));
+        String challengeKey = prefix + ":challenge:" + subject;
+        long redisStarted = System.nanoTime();
+        Long issued = redis.execute(ISSUE_SCRIPT, List.of(cooldownKey, dailyKey, challengeKey),
+                Long.toString(properties.resendCooldown().toMillis()),
+                Long.toString(java.time.Duration.ofDays(2).toSeconds()), Integer.toString(properties.dailySendLimit()),
+                digest(purpose, value, code), Long.toString(properties.ttl().toMillis()));
+        long redisMs = (System.nanoTime() - redisStarted) / 1_000_000;
+        if (issued == null) throw unavailable();
+        if (issued == -1) throw new ApiException(HttpStatus.TOO_MANY_REQUESTS,
+                "AUTH_OTP_RESEND_TOO_SOON", "Please wait before requesting another OTP");
+        if (issued == -2) {
             throw new ApiException(HttpStatus.TOO_MANY_REQUESTS, "AUTH_OTP_DAILY_LIMIT", "OTP request limit exceeded");
         }
 
-        String code = "%06d".formatted(RANDOM.nextInt(1_000_000));
-        String challengeKey = prefix + ":challenge:" + subject;
-        redis.execute(STORE_SCRIPT, List.of(challengeKey), digest(purpose, value, code),
-                Long.toString(properties.ttl().toMillis()));
+        if (issued != 1) throw unavailable();
+        long mailStarted = System.nanoTime();
         try {
             if (deliver) delivery.accept(code);
         } catch (RuntimeException exception) {
             redis.delete(List.of(challengeKey, cooldownKey));
             throw exception;
+        } finally {
+            long mailMs = (System.nanoTime() - mailStarted) / 1_000_000;
+            if (redisMs + mailMs >= 500) log.info("OTP timing purpose={} redisMs={} deliveryMs={}", purpose, redisMs, mailMs);
         }
         return new OtpChallengeResponse(properties.ttl().toSeconds(), properties.resendCooldown().toSeconds());
     }

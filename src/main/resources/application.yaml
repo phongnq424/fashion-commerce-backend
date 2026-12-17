@@ -23,6 +23,9 @@ spring:
       mail:
         smtp:
           auth: true
+          connectiontimeout: ${SMTP_CONNECT_TIMEOUT_MS:5000}
+          timeout: ${SMTP_READ_TIMEOUT_MS:10000}
+          writetimeout: ${SMTP_WRITE_TIMEOUT_MS:10000}
           starttls:
             enable: true
             required: true
@@ -57,6 +60,27 @@ assets:
 
 cloudinary:
   url: ${CLOUDINARY_URL:}
+
+# Shipping is sandbox-only: MOCK (offline), GHN_STAGING (host fixed in code to dev-online-gateway.ghn.vn)
+# and MANUAL (operations-recorded). There is no production carrier URL option anywhere.
+shipping:
+  ghn-staging:
+    token: ${GHN_STAGING_TOKEN:}
+    shop-id: ${GHN_STAGING_SHOP_ID:}
+    webhook-secret: ${GHN_STAGING_WEBHOOK_SECRET:}
+    poll-enabled: ${GHN_STAGING_POLL_ENABLED:false}
+    poll-delay-ms: ${GHN_STAGING_POLL_DELAY_MS:600000}
+
+# Seller settlement is released by the system once per shop order, after COD reconciliation and
+# the buyer claim window (shop return_window_days, or buyer confirmation).
+settlement:
+  release-poll-ms: ${SETTLEMENT_RELEASE_POLL_MS:60000}
+  # ISO-8601 duration (e.g. PT2M) to shorten the claim window for local demos only. Empty = shop setting.
+  claim-window-override: ${SETTLEMENT_CLAIM_WINDOW_OVERRIDE:}
+
+app:
+  scheduling:
+    enabled: ${APP_SCHEDULING_ENABLED:true}
 
 auth:
   registration-token-ttl: ${REGISTRATION_TOKEN_TTL:10m}
@@ -93,6 +117,9 @@ server:
   error:
     include-message: never
     include-stacktrace: never
+
+performance:
+  slow-api-threshold-ms: ${SLOW_API_THRESHOLD_MS:1000}
 
 # Framework DEBUG validation output may include rejected password values.
 logging:

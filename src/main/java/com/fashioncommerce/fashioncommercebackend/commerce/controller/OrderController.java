@@ -1,6 +1,7 @@
 package com.fashioncommerce.fashioncommercebackend.commerce.controller;
 
 import com.fashioncommerce.fashioncommercebackend.commerce.dto.CommerceDtos.*;
+import com.fashioncommerce.fashioncommercebackend.commerce.completion.OrderCompletionService;
 import com.fashioncommerce.fashioncommercebackend.commerce.service.OrderService;
 import com.fashioncommerce.fashioncommercebackend.common.response.SliceResponse;
 import com.fashioncommerce.fashioncommercebackend.security.principal.CurrentIdentity;
@@ -15,8 +16,12 @@ import java.util.UUID;
 @RequestMapping("/api/v1/orders")
 public class OrderController {
     private final OrderService service;
+    private final OrderCompletionService completion;
 
-    public OrderController(OrderService service) { this.service = service; }
+    public OrderController(OrderService service, OrderCompletionService completion) {
+        this.service = service;
+        this.completion = completion;
+    }
 
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
@@ -36,6 +41,15 @@ public class OrderController {
     @GetMapping("/{orderId}")
     public OrderResponse order(Authentication identity, @PathVariable UUID orderId) {
         return service.order(userId(identity), orderId);
+    }
+
+    /** Buyer confirms a carrier-delivered shop order; this closes its claim window early. */
+    @PostMapping("/{orderId}/shop-orders/{shopOrderId}/confirm-received")
+    public OrderResponse confirmReceived(Authentication identity, @PathVariable UUID orderId,
+                                         @PathVariable UUID shopOrderId) {
+        UUID buyerId = userId(identity);
+        completion.confirmReceived(buyerId, orderId, shopOrderId);
+        return service.order(buyerId, orderId);
     }
 
     @PostMapping("/{orderId}/cancel")

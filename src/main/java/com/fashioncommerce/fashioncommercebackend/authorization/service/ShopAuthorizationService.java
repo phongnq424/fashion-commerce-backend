@@ -4,11 +4,10 @@ import com.fashioncommerce.fashioncommercebackend.authorization.repository.Autho
 import com.fashioncommerce.fashioncommercebackend.security.principal.CurrentIdentity;
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 import java.util.UUID;
 
 @Service("shopAuthorization")
-@Transactional(readOnly = true)
+// Do not pay BEGIN/COMMIT overhead for standalone permission lookups on a remote database.
 public class ShopAuthorizationService {
     private final AuthorizationRepository repository;
     public ShopAuthorizationService(AuthorizationRepository repository) { this.repository = repository; }

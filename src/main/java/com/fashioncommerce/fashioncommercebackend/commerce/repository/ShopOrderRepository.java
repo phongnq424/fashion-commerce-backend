@@ -106,25 +106,6 @@ public class ShopOrderRepository {
                 shopId, carrierCode).stream().findFirst().orElse(null);
     }
 
-    public void dispatch(ShopOrderStateRow order, OriginConfiguration origin, RecipientSnapshot destination,
-                         String serviceCode, String trackingNumber, Instant estimatedDeliveryAt,
-                         UUID actor, Instant occurredAt) {
-        UUID shipmentId = UUID.randomUUID();
-        jdbc.update("""
-                insert into shipments
-                    (id,shop_order_id,carrier_code,service_code,tracking_number,origin_snapshot,
-                     destination_snapshot,shipping_fee_minor,status,shipped_at,estimated_delivery_at)
-                values (?,?,?,?,?,?::jsonb,?::jsonb,?,'PICKED_UP',?,?)
-                """, shipmentId, order.id(), origin.carrierCode(), nullable(serviceCode), nullable(trackingNumber),
-                json(origin.snapshot()), json(destination), order.shippingFeeMinor(), timestamp(occurredAt),
-                timestamp(estimatedDeliveryAt));
-        jdbc.update("""
-                insert into shipment_events (id,shipment_id,status,description,occurred_at)
-                values (?,?,?,'Order handed to carrier',?)
-                """, UUID.randomUUID(), shipmentId, "PICKED_UP", timestamp(occurredAt));
-        transition(order, "SHIPPED", actor, "Order handed to " + origin.carrierCode());
-    }
-
     public Optional<ShipmentStateRow> shipmentForUpdate(UUID shopOrderId) {
         return jdbc.query("""
                 select id,shop_order_id,status from shipments where shop_order_id=? for update
@@ -168,8 +149,9 @@ public class ShopOrderRepository {
                 rs.getLong("discount")), orderId).getFirst();
         long grandTotal = Math.subtractExact(Math.addExact(totals.items(), totals.shipping()), totals.discount());
         List<String> activeStatuses = statuses.stream().filter(status -> !"CANCELLED".equals(status)).toList();
-        boolean fulfilled = !activeStatuses.isEmpty() && activeStatuses.stream()
-                .allMatch(status -> Set.of("DELIVERED", "COMPLETED").contains(status));
+        // Delivery is not completion: the parent order completes only after every shop order has
+        // passed its claim window or been confirmed by the buyer.
+        boolean fulfilled = !activeStatuses.isEmpty() && activeStatuses.stream().allMatch("COMPLETED"::equals);
         jdbc.update("""
                 update orders set status=?,items_subtotal_minor=?,shipping_fee_minor=?,discount_total_minor=?,
                     grand_total_minor=?,completed_at=case when ? then coalesce(completed_at,now()) else completed_at end,
@@ -329,7 +311,7 @@ public class ShopOrderRepository {
         long cancelled = statuses.stream().filter("CANCELLED"::equals).count();
         if (cancelled == statuses.size()) return "CANCELLED";
         if (cancelled > 0) return "PARTIALLY_CANCELLED";
-        if (statuses.stream().allMatch(status -> Set.of("DELIVERED", "COMPLETED").contains(status))) {
+        if (statuses.stream().allMatch("COMPLETED"::equals)) {
             return "COMPLETED";
         }
         if (statuses.stream().allMatch(status -> Set.of("SHIPPED", "DELIVERED", "COMPLETED").contains(status))) {

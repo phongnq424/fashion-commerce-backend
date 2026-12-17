@@ -1,0 +1,108 @@
+package com.fashioncommerce.fashioncommercebackend.finance.settlement;
+
+import com.fashioncommerce.fashioncommercebackend.commerce.completion.ClaimWindowPolicy;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Repository;
+
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.time.Instant;
+import java.util.*;
+
+@Repository
+public class SettlementRepository {
+    private final JdbcTemplate jdbc;
+    private final ClaimWindowPolicy claimWindow;
+
+    public SettlementRepository(JdbcTemplate jdbc, ClaimWindowPolicy claimWindow) {
+        this.jdbc = jdbc;
+        this.claimWindow = claimWindow;
+    }
+
+    /** Every release condition in one place; used both to find candidates and to re-check under lock. */
+    private String eligibility() {
+        Long override = claimWindow.overrideSeconds();
+        String window = override == null
+                ? "make_interval(days => coalesce(ss.return_window_days,7))"
+                : "make_interval(secs => " + override + ")";
+        return """
+                from shop_orders so
+                join cod_collections c on c.shop_order_id=so.id and c.status='RECONCILED'
+                join shipments sh on sh.shop_order_id=so.id and sh.status='DELIVERED' and sh.delivered_at is not null
+                left join shop_settings ss on ss.shop_id=so.shop_id
+                where so.status='COMPLETED'
+                """ + "  and (so.buyer_received_confirmed_at is not null or sh.delivered_at + " + window
+                + " <= now())\n" + """
+                  and not exists(select 1 from seller_settlement_releases r where r.shop_order_id=so.id)
+                  and not exists(select 1 from return_requests rr where rr.shop_order_id=so.id
+                                 and rr.status in ('REQUESTED','APPROVED','RETURNING','RECEIVED'))
+                  and not exists(select 1 from shipping_disputes d where d.shipment_id=sh.id and d.status='OPEN')
+                """;
+    }
+
+    private static final String COLUMNS = """
+            select so.id shop_order_id,so.shop_id,c.id cod_collection_id,c.collected_amount_minor,sh.provider_mode,
+                   so.buyer_received_confirmed_at is not null buyer_confirmed,
+                   (select coalesce(sum(rf.amount_minor),0) from refunds rf
+                    where rf.shop_order_id=so.id and rf.status='SUCCEEDED') refunded
+            """;
+
+    public List<Candidate> candidates(int limit) {
+        return jdbc.query(COLUMNS + eligibility() + " order by so.updated_at limit ?", this::mapCandidate, limit);
+    }
+
+    public Optional<Candidate> lockEligible(UUID shopOrderId) {
+        return jdbc.query(COLUMNS + eligibility() + " and so.id=? for update of so", this::mapCandidate, shopOrderId)
+                .stream().findFirst();
+    }
+
+    /** Returns false if this shop order or COD collection was already released (exactly-once guard). */
+    public boolean insertRelease(Candidate candidate, String ledgerMode) {
+        long refunded = Math.min(candidate.refundedMinor(), candidate.collectedMinor());
+        return jdbc.update("""
+                insert into seller_settlement_releases(shop_id,shop_order_id,cod_collection_id,provider_mode,
+                    ledger_mode,collected_minor,refunded_minor,release_reason)
+                values (?,?,?,?,?,?,?,?) on conflict do nothing
+                """, candidate.shopId(), candidate.shopOrderId(), candidate.codCollectionId(), candidate.providerMode(),
+                ledgerMode, candidate.collectedMinor(), refunded,
+                candidate.buyerConfirmed() ? "BUYER_CONFIRMED" : "CLAIM_WINDOW_EXPIRED") == 1;
+    }
+
+    public List<ReleaseResponse> releases(UUID shopId, int limit, int offset) {
+        List<Object> args = new ArrayList<>();
+        String where = "";
+        if (shopId != null) { where = " where r.shop_id=?"; args.add(shopId); }
+        args.add(limit); args.add(offset);
+        return jdbc.query("""
+                select r.id,r.shop_id,s.name shop_name,r.shop_order_id,so.shop_order_number,r.cod_collection_id,
+                       r.provider_mode,r.ledger_mode,r.collected_minor,r.refunded_minor,r.release_reason,r.released_at
+                from seller_settlement_releases r join shops s on s.id=r.shop_id
+                join shop_orders so on so.id=r.shop_order_id
+                """ + where + " order by r.released_at desc,r.id desc limit ? offset ?",
+                (rs, row) -> new ReleaseResponse(rs.getObject("id", UUID.class), rs.getObject("shop_id", UUID.class),
+                        rs.getString("shop_name"), rs.getObject("shop_order_id", UUID.class),
+                        rs.getString("shop_order_number"), rs.getObject("cod_collection_id", UUID.class),
+                        rs.getString("provider_mode"), rs.getString("ledger_mode"), rs.getLong("collected_minor"),
+                        rs.getLong("refunded_minor"), rs.getLong("collected_minor") - rs.getLong("refunded_minor"),
+                        rs.getString("release_reason"), rs.getTimestamp("released_at").toInstant()),
+                args.toArray());
+    }
+
+    public Optional<UUID> shopOwner(UUID shopId) {
+        return jdbc.queryForList("select owner_user_id from shops where id=?", UUID.class, shopId).stream().findFirst();
+    }
+
+    private Candidate mapCandidate(ResultSet rs, int row) throws SQLException {
+        String mode = rs.getString("provider_mode");
+        return new Candidate(rs.getObject("shop_order_id", UUID.class), rs.getObject("shop_id", UUID.class),
+                rs.getObject("cod_collection_id", UUID.class), rs.getLong("collected_amount_minor"), mode,
+                true, rs.getBoolean("buyer_confirmed"), rs.getLong("refunded"));
+    }
+
+    public record Candidate(UUID shopOrderId, UUID shopId, UUID codCollectionId, long collectedMinor,
+                            String providerMode, boolean sandbox, boolean buyerConfirmed, long refundedMinor) { }
+
+    public record ReleaseResponse(UUID id, UUID shopId, String shopName, UUID shopOrderId, String shopOrderNumber,
+                                  UUID codCollectionId, String providerMode, String ledgerMode, long collectedMinor,
+                                  long refundedMinor, long netMinor, String releaseReason, Instant releasedAt) { }
+}

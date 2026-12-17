@@ -54,20 +54,6 @@ public class ShopOrderController {
         return service.cancel(userId(identity), shopId, shopOrderId, request);
     }
 
-    @PostMapping("/{shopOrderId}/dispatch")
-    public ShopOrderDetailResponse dispatch(Authentication identity, @PathVariable UUID shopId,
-                                            @PathVariable UUID shopOrderId,
-                                            @Valid @RequestBody DispatchShopOrderRequest request) {
-        return service.dispatch(userId(identity), shopId, shopOrderId, request);
-    }
-
-    @PostMapping("/{shopOrderId}/shipment-status")
-    public ShopOrderDetailResponse updateShipmentStatus(
-            Authentication identity, @PathVariable UUID shopId, @PathVariable UUID shopOrderId,
-            @Valid @RequestBody UpdateShipmentStatusRequest request) {
-        return service.updateShipmentStatus(userId(identity), shopId, shopOrderId, request);
-    }
-
     private static UUID userId(Authentication identity) {
         return CurrentIdentity.userId(identity).orElseThrow();
     }

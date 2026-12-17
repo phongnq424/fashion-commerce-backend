@@ -12,7 +12,6 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.time.Instant;
 import java.util.*;
 
 @Service
@@ -20,13 +19,6 @@ public class ShopOrderService {
     private static final Set<String> SHOP_ORDER_STATUSES = Set.of(
             "PENDING_PAYMENT", "PENDING_CONFIRMATION", "PROCESSING", "READY_TO_SHIP",
             "SHIPPED", "DELIVERED", "COMPLETED", "CANCELLED", "RETURNED");
-    private static final Map<String, Set<String>> SHIPMENT_TRANSITIONS = Map.of(
-            "PICKED_UP", Set.of("IN_TRANSIT", "DELIVERY_FAILED"),
-            "IN_TRANSIT", Set.of("OUT_FOR_DELIVERY", "DELIVERED", "DELIVERY_FAILED"),
-            "OUT_FOR_DELIVERY", Set.of("DELIVERED", "DELIVERY_FAILED"),
-            "DELIVERY_FAILED", Set.of("IN_TRANSIT", "RETURNING"),
-            "RETURNING", Set.of("RETURNED"));
-
     private final ShopOrderRepository shopOrders;
     private final OrderRepository orders;
     private final NotificationRepository notifications;
@@ -79,6 +71,7 @@ public class ShopOrderService {
         shopOrders.synchronizeOrder(order.orderId(), actor, "Shop packed the order");
         notifyBuyer(order, "ORDER_READY_TO_SHIP", "Đơn hàng đã đóng gói",
                 "Đơn hàng của bạn đã sẵn sàng bàn giao cho đơn vị vận chuyển.", "READY_TO_SHIP");
+        // Carrier handover, delivery and COD are driven by carrier events (see commerce.shipping).
         return requiredDetail(shopId, shopOrderId);
     }
 
@@ -97,70 +90,6 @@ public class ShopOrderService {
         AggregateResult aggregate = shopOrders.synchronizeOrder(order.orderId(), actor, reason);
         notifyBuyer(order, "SHOP_ORDER_CANCELLED", "Một đơn hàng đã bị hủy",
                 "Shop đã hủy đơn hàng. Lý do: " + reason, aggregate.status());
-        return requiredDetail(shopId, shopOrderId);
-    }
-
-    @Transactional
-    @PreAuthorize("@shopAuthorization.hasPermission(authentication, #shopId, 'shop.shipping.update')")
-    public ShopOrderDetailResponse dispatch(UUID actor, UUID shopId, UUID shopOrderId,
-                                            DispatchShopOrderRequest request) {
-        ShopOrderStateRow order = requiredForUpdate(shopId, shopOrderId);
-        if ("SHIPPED".equals(order.status()) && shopOrders.shipmentForUpdate(shopOrderId).isPresent()) {
-            return requiredDetail(shopId, shopOrderId);
-        }
-        requireStatus(order, Set.of("READY_TO_SHIP"), "SHOP_ORDER_NOT_DISPATCHABLE");
-        Instant now = Instant.now();
-        if (request.estimatedDeliveryAt() != null && !request.estimatedDeliveryAt().isAfter(now)) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "SHIPMENT_ESTIMATE_INVALID",
-                    "Estimated delivery time must be in the future");
-        }
-        OriginConfiguration origin = shopOrders.origin(shopId, request.carrierCode());
-        if (origin == null) {
-            throw new ApiException(HttpStatus.UNPROCESSABLE_CONTENT, "SHIPPING_PROVIDER_NOT_CONFIGURED",
-                    "The carrier is not enabled with an active pickup address for this shop");
-        }
-        ShopOrderDetailResponse detail = requiredDetail(shopId, shopOrderId);
-        shopOrders.dispatch(order, origin, detail.recipient(), request.serviceCode(), request.trackingNumber(),
-                request.estimatedDeliveryAt(), actor, now);
-        shopOrders.synchronizeOrder(order.orderId(), actor, "Shop dispatched the order");
-        notifyBuyer(order, "ORDER_SHIPPED", "Đơn hàng đang được giao",
-                "Đơn hàng đã được bàn giao cho " + origin.carrierCode() + ".", "SHIPPED");
-        return requiredDetail(shopId, shopOrderId);
-    }
-
-    @Transactional
-    @PreAuthorize("@shopAuthorization.hasPermission(authentication, #shopId, 'shop.shipping.update')")
-    public ShopOrderDetailResponse updateShipmentStatus(UUID actor, UUID shopId, UUID shopOrderId,
-                                                        UpdateShipmentStatusRequest request) {
-        ShopOrderStateRow order = requiredForUpdate(shopId, shopOrderId);
-        ShipmentStateRow shipment = shopOrders.shipmentForUpdate(shopOrderId).orElseThrow(() ->
-                new ApiException(HttpStatus.NOT_FOUND, "SHIPMENT_NOT_FOUND", "Shipment not found"));
-        String next = request.status().name();
-        if ("COMPLETED".equals(order.status()) && "DELIVERED".equals(shipment.status())
-                && "DELIVERED".equals(next)) {
-            return requiredDetail(shopId, shopOrderId);
-        }
-        requireStatus(order, Set.of("SHIPPED"), "SHOP_ORDER_NOT_SHIPPED");
-        if (shipment.status().equals(next)) return requiredDetail(shopId, shopOrderId);
-        if (!SHIPMENT_TRANSITIONS.getOrDefault(shipment.status(), Set.of()).contains(next)) {
-            throw new ApiException(HttpStatus.CONFLICT, "SHIPMENT_TRANSITION_INVALID",
-                    "Shipment cannot transition from " + shipment.status() + " to " + next);
-        }
-        Instant occurredAt = request.occurredAt() == null ? Instant.now() : request.occurredAt();
-        if (occurredAt.isAfter(Instant.now().plusSeconds(300))) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "SHIPMENT_EVENT_TIME_INVALID",
-                    "Shipment event time cannot be in the future");
-        }
-        shopOrders.updateShipment(shipment, next, request.location(), request.description(), occurredAt);
-        if ("DELIVERED".equals(next)) {
-            shopOrders.transition(order, "COMPLETED", actor, "Shipment delivered");
-            shopOrders.synchronizeOrder(order.orderId(), actor, "Shipment delivered");
-            notifyBuyer(order, "ORDER_DELIVERED", "Đơn hàng đã giao thành công",
-                    "Đơn hàng của bạn đã được giao thành công.", "COMPLETED");
-        } else if ("DELIVERY_FAILED".equals(next)) {
-            notifyBuyer(order, "ORDER_DELIVERY_FAILED", "Giao hàng chưa thành công",
-                    "Đơn vị vận chuyển chưa thể giao đơn hàng. Shop sẽ tiếp tục xử lý.", "SHIPPED");
-        }
         return requiredDetail(shopId, shopOrderId);
     }
 

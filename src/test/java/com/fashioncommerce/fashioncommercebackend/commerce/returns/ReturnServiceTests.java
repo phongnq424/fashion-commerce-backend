@@ -19,7 +19,7 @@ class ReturnServiceTests {
     private final FinancePostingService finance=mock(FinancePostingService.class);
     private ReturnService service;
     private final UUID buyer=UUID.randomUUID(),shop=UUID.randomUUID(),order=UUID.randomUUID(),shopOrder=UUID.randomUUID(),item=UUID.randomUUID(),requestId=UUID.randomUUID(),actor=UUID.randomUUID(),payment=UUID.randomUUID();
-    @BeforeEach void setUp(){reset(returns,notifications,finance);service=new ReturnService(returns,notifications,finance);
+    @BeforeEach void setUp(){reset(returns,notifications,finance);service=new ReturnService(returns,notifications,finance,new com.fashioncommerce.fashioncommercebackend.commerce.completion.ClaimWindowPolicy(""));
         lenient().when(returns.refund(any(),anyLong(),anyString(),any(),any(),any()))
             .thenReturn(new RefundResponse(UUID.randomUUID(),"REF-1",100_000,"MANUAL_COD","SUCCEEDED","BANK-1",actor,Instant.now()));}
 
@@ -31,6 +31,23 @@ class ReturnServiceTests {
         when(returns.detailForBuyer(buyer,requestId)).thenReturn(Optional.of(response("REQUESTED",200_000)));
         var result=service.create(buyer,new CreateReturnRequest(shopOrder,"DAMAGED",null,List.of(),List.of(new ReturnItemRequest(item,2))));
         assertThat(result.requestedRefundMinor()).isEqualTo(200_000);
+    }
+
+    @Test void deliveredOrderInsideClaimWindowIsReturnable(){
+        var ro=new ReturnableOrder(shopOrder,order,shop,"SO-1","DELIVERED",Instant.now().minusSeconds(3600),buyer,"COD",7,payment,"PAID","COLLECTED");
+        assertThatCode(()->service.requireClaimWindow(ro)).doesNotThrowAnyException();
+    }
+
+    @Test void buyerConfirmedReceiptClosesTheClaimWindow(){
+        // The repository reports no claim start once the buyer has confirmed receipt.
+        var ro=new ReturnableOrder(shopOrder,order,shop,"SO-1","COMPLETED",null,buyer,"COD",7,payment,"PAID","COLLECTED");
+        assertThatThrownBy(()->service.requireClaimWindow(ro)).isInstanceOfSatisfying(ApiException.class,
+                ex->assertThat(ex.getCode()).isEqualTo("RETURN_NOT_ELIGIBLE"));
+    }
+
+    @Test void claimWindowCountsFromDeliveryNotFromCompletion(){
+        var ro=new ReturnableOrder(shopOrder,order,shop,"SO-1","DELIVERED",Instant.now().minusSeconds(8*86_400),buyer,"COD",7,payment,"PAID","COLLECTED");
+        assertThatThrownBy(()->service.requireClaimWindow(ro)).isInstanceOf(ApiException.class);
     }
 
     @Test void cumulativeReturnCannotExceedPurchasedQuantity(){

@@ -17,10 +17,12 @@ public class CodPaymentRepository {
         this.jdbc = jdbc;
     }
 
+    /** shopId null lists every shop; only platform operations/finance services pass null. */
     public List<CodCollectionSummaryResponse> summaries(
             UUID shopId, String status, int limitPlusOne, int offset) {
-        String filter = status == null ? "" : " and c.status=?";
-        List<Object> args = new ArrayList<>(List.of(shopId));
+        String filter = (shopId == null ? "" : " and c.shop_id=?") + (status == null ? "" : " and c.status=?");
+        List<Object> args = new ArrayList<>();
+        if (shopId != null) args.add(shopId);
         if (status != null) args.add(status);
         args.add(limitPlusOne);
         args.add(offset);
@@ -33,7 +35,7 @@ public class CodPaymentRepository {
                 join payment_intents pi on pi.id=c.payment_intent_id
                 join orders o on o.id=c.order_id
                 join shop_orders so on so.id=c.shop_order_id
-                where c.shop_id=?""" + filter + " " + """
+                where true""" + filter + " " + """
                 order by c.updated_at desc,c.id desc limit ? offset ?
                 """, this::mapSummary, args.toArray());
     }
@@ -42,7 +44,23 @@ public class CodPaymentRepository {
         return baseCollection(shopId, collectionId).map(row -> row.response(events(row.id())));
     }
 
+    public Optional<CodCollectionResponse> collection(UUID collectionId) {
+        return baseCollection(null, collectionId).map(row -> row.response(events(row.id())));
+    }
+
     public Optional<CodCollectionState> forUpdate(UUID shopId, UUID collectionId) {
+        return lock("c.id=? and c.shop_id=?", collectionId, shopId);
+    }
+
+    public Optional<CodCollectionState> forUpdate(UUID collectionId) {
+        return lock("c.id=?", collectionId);
+    }
+
+    public Optional<CodCollectionState> forUpdateByShopOrder(UUID shopOrderId) {
+        return lock("c.shop_order_id=?", shopOrderId);
+    }
+
+    private Optional<CodCollectionState> lock(String where, Object... args) {
         return jdbc.query("""
                 select c.id,c.payment_intent_id,c.order_id,c.shop_order_id,c.shop_id,c.status,
                        c.expected_amount_minor,c.collected_amount_minor,c.collection_reference,
@@ -52,8 +70,7 @@ public class CodPaymentRepository {
                 from cod_collections c
                 join shop_orders so on so.id=c.shop_order_id
                 join payment_intents pi on pi.id=c.payment_intent_id
-                where c.id=? and c.shop_id=? for update of c,pi
-                """, (rs, row) -> new CodCollectionState(
+                """ + " where " + where + " for update of c,pi", (rs, row) -> new CodCollectionState(
                 rs.getObject("id", UUID.class), rs.getObject("payment_intent_id", UUID.class),
                 rs.getObject("order_id", UUID.class), rs.getObject("shop_order_id", UUID.class),
                 rs.getObject("shop_id", UUID.class), rs.getString("status"),
@@ -63,7 +80,7 @@ public class CodPaymentRepository {
                 nullableInstant(rs, "reconciled_at"),
                 instant(rs, "created_at"), rs.getLong("version"),
                 rs.getString("shop_order_status"), rs.getString("payment_status")),
-                collectionId, shopId).stream().findFirst();
+                args).stream().findFirst();
     }
 
     public void markCollected(CodCollectionState state, long amount, String reference,
@@ -134,8 +151,9 @@ public class CodPaymentRepository {
                 join payment_intents pi on pi.id=c.payment_intent_id
                 join orders o on o.id=c.order_id
                 join shop_orders so on so.id=c.shop_order_id
-                where c.id=? and c.shop_id=?
-                """, this::mapRow, collectionId, shopId).stream().findFirst();
+                where c.id=?""" + (shopId == null ? "" : " and c.shop_id=?"), this::mapRow,
+                shopId == null ? new Object[]{collectionId} : new Object[]{collectionId, shopId})
+                .stream().findFirst();
     }
 
     private List<CodCollectionEventResponse> events(UUID collectionId) {

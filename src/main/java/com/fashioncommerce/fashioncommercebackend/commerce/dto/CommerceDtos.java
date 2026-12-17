@@ -159,23 +159,6 @@ public final class CommerceDtos {
     public record CancelShopOrderRequest(
             @NotBlank @Size(max = 500) String reason) { }
 
-    public record DispatchShopOrderRequest(
-            @NotBlank @Size(max = 60) @Pattern(regexp = "[A-Za-z0-9._-]+") String carrierCode,
-            @Size(max = 60) @Pattern(regexp = "[A-Za-z0-9._-]+") String serviceCode,
-            @Size(max = 120) String trackingNumber,
-            Instant estimatedDeliveryAt) { }
-
-    public enum ShipmentStatus {
-        PICKED_UP, IN_TRANSIT, OUT_FOR_DELIVERY, DELIVERED,
-        DELIVERY_FAILED, RETURNING, RETURNED
-    }
-
-    public record UpdateShipmentStatusRequest(
-            @NotNull ShipmentStatus status,
-            @Size(max = 200) String location,
-            @Size(max = 500) String description,
-            Instant occurredAt) { }
-
     public record CreateAddressRequest(
             @NotBlank @Size(max = 120) String recipientName,
             @NotBlank @Size(max = 24) String recipientPhone,

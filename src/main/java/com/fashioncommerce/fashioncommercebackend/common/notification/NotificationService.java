@@ -28,7 +28,6 @@ public class NotificationService {
         return new SliceResponse<>(hasMore ? rows.subList(0, limit) : rows, limit, offset, hasMore);
     }
 
-    @Transactional(readOnly = true)
     @PreAuthorize("@platformAuthorization.hasOwnPermission(authentication, 'account.read_own', #userId)")
     public UnreadCountResponse unreadCount(UUID userId) {
         return new UnreadCountResponse(notifications.unreadCount(userId));
