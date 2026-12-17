@@ -13,11 +13,13 @@ import com.fashioncommerce.fashioncommercebackend.commerce.returns.ReturnReposit
 import com.fashioncommerce.fashioncommercebackend.commerce.returns.ReturnRepository.ReturnState;
 import com.fashioncommerce.fashioncommercebackend.commerce.returns.ReturnRepository.ReturnableItem;
 import com.fashioncommerce.fashioncommercebackend.commerce.returns.ReturnRepository.ReturnableOrder;
-import com.fashioncommerce.fashioncommercebackend.commerce.completion.ClaimWindowPolicy;
 import com.fashioncommerce.fashioncommercebackend.common.exception.ApiException;
 import com.fashioncommerce.fashioncommercebackend.common.notification.NotificationRepository;
 import com.fashioncommerce.fashioncommercebackend.common.response.SliceResponse;
 import com.fashioncommerce.fashioncommercebackend.finance.FinancePostingService;
+import com.fashioncommerce.fashioncommercebackend.finance.bank.BankAccountDtos.BankAccountResponse;
+import com.fashioncommerce.fashioncommercebackend.finance.bank.BankAccountDtos.BankSnapshot;
+import com.fashioncommerce.fashioncommercebackend.finance.bank.BankAccountRepository;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
@@ -40,14 +42,14 @@ public class ReturnService {
     private final NotificationRepository notifications;
     private final FinancePostingService finance;
 
-    private final ClaimWindowPolicy claimWindow;
+    private final BankAccountRepository bankAccounts;
 
     public ReturnService(ReturnRepository returns, NotificationRepository notifications,
-                         FinancePostingService finance, ClaimWindowPolicy claimWindow) {
+                         FinancePostingService finance, BankAccountRepository bankAccounts) {
         this.returns = returns;
         this.notifications = notifications;
         this.finance = finance;
-        this.claimWindow = claimWindow;
+        this.bankAccounts = bankAccounts;
     }
 
     @Transactional
@@ -63,6 +65,12 @@ public class ReturnService {
         ReturnableOrder order = returns.returnableOrder(buyerId, request.shopOrderId())
                 .orElseThrow(ReturnService::notEligible);
         requireClaimWindow(order);
+        // Đơn COD được hoàn tiền bằng chuyển khoản tay -> người mua phải khai tài khoản nhận tiền trước.
+        if ("COD".equals(order.paymentMethod()) && bankAccounts.forUser(buyerId)
+                .filter(account -> !"REJECTED".equals(account.status())).isEmpty()) {
+            throw new ApiException(HttpStatus.UNPROCESSABLE_CONTENT, "RETURN_REFUND_ACCOUNT_REQUIRED",
+                    "Add a bank account to receive the COD refund before requesting a return");
+        }
 
         Map<UUID, Integer> requestedQuantities = new LinkedHashMap<>();
         for (ReturnItemRequest item : request.items()) {
@@ -166,6 +174,15 @@ public class ReturnService {
         return returns.detailForShop(shopId, returnId).orElseThrow(ReturnService::notFound);
     }
 
+    /** Tài khoản người mua khai để nhận hoàn tiền COD (kèm trạng thái xác minh), cho shop chuyển khoản. */
+    @Transactional(readOnly = true)
+    @PreAuthorize("@shopAuthorization.hasPermission(authentication, #shopId, 'shop.refunds.manage')")
+    public BankAccountResponse refundAccount(UUID shopId, UUID returnId) {
+        ReturnResponse detail = returns.detailForShop(shopId, returnId).orElseThrow(ReturnService::notFound);
+        return bankAccounts.forUser(detail.buyerId()).orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND,
+                "BANK_ACCOUNT_NOT_FOUND", "The buyer has not added a refund bank account"));
+    }
+
     @Transactional
     @PreAuthorize("@shopAuthorization.hasPermission(authentication, #shopId, 'shop.returns.respond')")
     public ReturnResponse decide(UUID actorId, UUID shopId, UUID returnId, DecideReturnRequest request) {
@@ -229,8 +246,13 @@ public class ReturnService {
             throw new ApiException(HttpStatus.UNPROCESSABLE_CONTENT, "REFUND_AMOUNT_MISMATCH",
                     "Refund amount must equal approved returned item amount");
         }
+        // Chỉ chuyển khoản hoàn tiền vào tài khoản người mua đã được tài chính nền tảng xác minh.
+        BankAccountResponse account = bankAccounts.forUser(state.buyerId()).filter(BankAccountResponse::verified)
+                .orElseThrow(() -> conflict("REFUND_BANK_ACCOUNT_NOT_VERIFIED",
+                        "The buyer's refund bank account is missing or not verified yet"));
         Instant processedAt = eventTime(request.processedAt(), detail.receivedAt());
         var refund = returns.refund(state, request.amountMinor(), request.reference(), actorId, processedAt, request.note());
+        returns.attachRefundAccount(refund.id(), BankSnapshot.of(account));
         finance.recordRefund(shopId, state.shopOrderId(), refund.id(), request.amountMinor(), actorId, processedAt);
         notifications.create(state.buyerId(), "COD_REFUND_COMPLETED", "Đã hoàn tiền COD",
                 "Shop đã ghi nhận hoàn tiền COD thành công.",
@@ -270,7 +292,7 @@ public class ReturnService {
     /** Shared with return evidence uploads: delivered, not confirmed by the buyer, inside the claim window. */
     public void requireClaimWindow(ReturnableOrder order) {
         if (!Set.of("DELIVERED", "COMPLETED", "RETURNED").contains(order.status())
-                || !claimWindow.isOpen(order.completedAt(), order.returnDays(), Instant.now())) {
+                || order.claimDeadlineAt() == null || !Instant.now().isBefore(order.claimDeadlineAt())) {
             throw notEligible();
         }
     }

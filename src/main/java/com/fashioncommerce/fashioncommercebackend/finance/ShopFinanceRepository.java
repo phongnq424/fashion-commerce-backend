@@ -1,5 +1,7 @@
 package com.fashioncommerce.fashioncommercebackend.finance;
 
+import com.fashioncommerce.fashioncommercebackend.finance.bank.BankAccountDtos.BankSnapshot;
+import com.fashioncommerce.fashioncommercebackend.finance.bank.VietnamBanks;
 import com.fashioncommerce.fashioncommercebackend.finance.FinanceDtos.*;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
@@ -134,7 +136,8 @@ public class ShopFinanceRepository {
                 """, this::mapSettlement, shopId, limit, offset);
     }
 
-    public PayoutResponse createPayout(UUID actor, UUID shopId, String idempotencyKey, long amount, String note) {
+    public PayoutResponse createPayout(UUID actor, UUID shopId, String idempotencyKey, long amount, String note,
+                                       BankSnapshot bank) {
         ensureShop(shopId);
         Optional<PayoutResponse> existing = payoutByKey(shopId, idempotencyKey);
         if (existing.isPresent()) {
@@ -156,9 +159,11 @@ public class ShopFinanceRepository {
         String number = "PAY-" + UUID.randomUUID().toString().replace("-", "").substring(0, 20).toUpperCase(Locale.ROOT);
         jdbc.update("""
                 insert into shop_payout_requests
-                  (id,payout_number,shop_id,idempotency_key,amount_minor,seller_note,requested_by)
-                values(?,?,?,?,?,?,?)
-                """, id, number, shopId, idempotencyKey, amount, nullable(note), actor);
+                  (id,payout_number,shop_id,idempotency_key,amount_minor,seller_note,requested_by,
+                   bank_code,account_number,account_holder)
+                values(?,?,?,?,?,?,?,?,?,?)
+                """, id, number, shopId, idempotencyKey, amount, nullable(note), actor,
+                bank.bankCode(), bank.accountNumber(), bank.accountHolder());
         updateAccount(account, account.available() - amount, account.pending() + amount, account.paidOut());
         insertEntry(shopId, "PAYOUT_RESERVED", -amount, account.available() - amount,
                 "PAYOUT", id, "Funds reserved for payout request", actor, Instant.now());
@@ -464,7 +469,9 @@ public class ShopFinanceRepository {
                 rs.getObject("requested_by", UUID.class), rs.getObject("reviewed_by", UUID.class),
                 nullableInstant(rs, "reviewed_at"), rs.getObject("paid_by", UUID.class),
                 nullableInstant(rs, "paid_at"), rs.getString("payment_reference"), rs.getLong("version"),
-                instant(rs, "created_at"), instant(rs, "updated_at"));
+                instant(rs, "created_at"), instant(rs, "updated_at"), rs.getString("bank_code"),
+                VietnamBanks.name(rs.getString("bank_code")), rs.getString("account_number"),
+                rs.getString("account_holder"));
     }
 
     private static String refundStatus(long feeBase, long refunded) {
@@ -487,7 +494,8 @@ public class ShopFinanceRepository {
     private static final String PAYOUT_SELECT = """
             select p.id,p.payout_number,p.shop_id,p.amount_minor,p.currency,p.status,p.seller_note,
                    p.decision_note,p.requested_by,p.reviewed_by,p.reviewed_at,p.paid_by,p.paid_at,
-                   p.payment_reference,p.version,p.created_at,p.updated_at from shop_payout_requests p
+                   p.payment_reference,p.version,p.created_at,p.updated_at,
+                   p.bank_code,p.account_number,p.account_holder from shop_payout_requests p
             """;
 
     public record SettingsState(UUID shopId, int feeRateBp, long minimumPayoutMinor, long version) { }

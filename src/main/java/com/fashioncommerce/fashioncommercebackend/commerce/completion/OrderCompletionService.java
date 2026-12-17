@@ -30,15 +30,13 @@ public class OrderCompletionService {
     private final JdbcTemplate jdbc;
     private final ShopOrderRepository orders;
     private final NotificationRepository notifications;
-    private final ClaimWindowPolicy claimWindow;
     private final TransactionTemplate transactions;
 
     public OrderCompletionService(JdbcTemplate jdbc, ShopOrderRepository orders, NotificationRepository notifications,
-                                  ClaimWindowPolicy claimWindow, PlatformTransactionManager transactionManager) {
+                                  PlatformTransactionManager transactionManager) {
         this.jdbc = jdbc;
         this.orders = orders;
         this.notifications = notifications;
-        this.claimWindow = claimWindow;
         this.transactions = new TransactionTemplate(transactionManager);
     }
 
@@ -66,19 +64,15 @@ public class OrderCompletionService {
         complete(order, buyerId, "Buyer confirmed receipt");
     }
 
-    /** System job: completes delivered shop orders whose claim window has ended. Returns how many. */
+    /** System job: completes delivered shop orders whose stored claim deadline has passed. Returns how many. */
     public int completeExpired() {
-        Long override = claimWindow.overrideSeconds();
-        String window = override == null
-                ? "make_interval(days => coalesce(ss.return_window_days,7))"
-                : "make_interval(secs => " + override + ")";
+        orders.fillMissingClaimDeadlines();
         List<Candidate> due = jdbc.query("""
                 select so.id,so.shop_id from shop_orders so
                 join shipments sh on sh.shop_order_id=so.id and sh.status='DELIVERED' and sh.delivered_at is not null
-                left join shop_settings ss on ss.shop_id=so.shop_id
-                where so.status='DELIVERED'
-                """ + " and sh.delivered_at + " + window + " <= now() and not " + OPEN_RETURN
-                + " order by sh.delivered_at limit 200", (rs, row) -> new Candidate(rs.getObject("id", UUID.class), rs.getObject("shop_id", UUID.class)));
+                where so.status='DELIVERED' and so.claim_deadline_at <= now()
+                """ + " and not " + OPEN_RETURN
+                + " order by so.claim_deadline_at limit 200", (rs, row) -> new Candidate(rs.getObject("id", UUID.class), rs.getObject("shop_id", UUID.class)));
         int completed = 0;
         for (Candidate candidate : due) {
             Boolean done = transactions.execute(status -> {

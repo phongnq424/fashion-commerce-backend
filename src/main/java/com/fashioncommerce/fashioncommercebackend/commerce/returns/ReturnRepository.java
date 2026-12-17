@@ -1,6 +1,8 @@
 package com.fashioncommerce.fashioncommercebackend.commerce.returns;
 
 import com.fashioncommerce.fashioncommercebackend.commerce.returns.ReturnDtos.*;
+import com.fashioncommerce.fashioncommercebackend.finance.bank.BankAccountDtos.BankSnapshot;
+import com.fashioncommerce.fashioncommercebackend.finance.bank.VietnamBanks;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 import tools.jackson.core.JacksonException;
@@ -18,22 +20,20 @@ public class ReturnRepository {
     public Optional<ReturnableOrder> returnableOrder(UUID buyerId,UUID shopOrderId){
         return jdbc.query("""
             select so.id shop_order_id,so.order_id,so.shop_id,so.shop_order_number,so.status,
-                   -- Claim window starts at carrier-verified delivery; buyer confirmation closes it.
+                   -- Deadline fixed at carrier-verified delivery; buyer confirmation closes the window early.
                    case when so.buyer_received_confirmed_at is not null then null
-                        else coalesce((select sh.delivered_at from shipments sh where sh.shop_order_id=so.id),
-                                      so.completed_at) end completed_at,
-                   o.buyer_id,o.payment_method,coalesce(ss.return_window_days,7) return_window_days,
+                        else so.claim_deadline_at end claim_deadline_at,
+                   o.buyer_id,o.payment_method,
                    pi.id payment_id,pi.status payment_status,
                    (select c.status from cod_collections c where c.shop_order_id=so.id) cod_status
             from shop_orders so join orders o on o.id=so.order_id
-            left join shop_settings ss on ss.shop_id=so.shop_id
             left join lateral (select value.id,value.status from payment_intents value
                 where value.order_id=o.id order by value.created_at desc limit 1) pi on true
             where so.id=? and o.buyer_id=? for update of so
             """,(rs,n)->new ReturnableOrder(rs.getObject("shop_order_id",UUID.class),rs.getObject("order_id",UUID.class),
             rs.getObject("shop_id",UUID.class),rs.getString("shop_order_number"),rs.getString("status"),
-            nullableInstant(rs,"completed_at"),rs.getObject("buyer_id",UUID.class),rs.getString("payment_method"),
-            rs.getInt("return_window_days"),rs.getObject("payment_id",UUID.class),rs.getString("payment_status"),
+            nullableInstant(rs,"claim_deadline_at"),rs.getObject("buyer_id",UUID.class),rs.getString("payment_method"),
+            rs.getObject("payment_id",UUID.class),rs.getString("payment_status"),
             rs.getString("cod_status")),shopOrderId,buyerId).stream().findFirst();
     }
 
@@ -170,9 +170,16 @@ public class ReturnRepository {
         join order_items oi on oi.id=ri.order_item_id where ri.return_request_id=? order by oi.created_at,oi.id""",(rs,n)->new ReturnItemResponse(
         rs.getObject("order_item_id",UUID.class),rs.getObject("product_id",UUID.class),rs.getObject("variant_id",UUID.class),rs.getString("product_name_snapshot"),
         rs.getString("seller_sku_snapshot"),rs.getInt("purchased"),rs.getInt("returned"),rs.getLong("requested_refund_minor")),id);}
-    private Optional<RefundResponse> refund(UUID id){return jdbc.query("select id,refund_number,amount_minor,method,status,provider_refund_id,processed_by,processed_at from refunds where return_request_id=?",
+    private Optional<RefundResponse> refund(UUID id){return jdbc.query("select id,refund_number,amount_minor,method,status,provider_refund_id,processed_by,processed_at,bank_code,account_number,account_holder from refunds where return_request_id=?",
         (rs,n)->new RefundResponse(rs.getObject("id",UUID.class),rs.getString("refund_number"),rs.getLong("amount_minor"),rs.getString("method"),rs.getString("status"),
-        rs.getString("provider_refund_id"),rs.getObject("processed_by",UUID.class),nullableInstant(rs,"processed_at")),id).stream().findFirst();}
+        rs.getString("provider_refund_id"),rs.getObject("processed_by",UUID.class),nullableInstant(rs,"processed_at"),
+        rs.getString("bank_code"),VietnamBanks.name(rs.getString("bank_code")),rs.getString("account_number"),rs.getString("account_holder")),id).stream().findFirst();}
+
+    /** Ghi tài khoản người mua đã nhận tiền vào phiếu hoàn tiền (ảnh chụp, không đổi theo tài khoản về sau). */
+    public void attachRefundAccount(UUID refundId,BankSnapshot bank){
+        jdbc.update("update refunds set bank_code=?,account_number=?,account_holder=? where id=?",
+            bank.bankCode(),bank.accountNumber(),bank.accountHolder(),refundId);
+    }
     private List<ReturnEventResponse> events(UUID id){return jdbc.query("select id,from_status,to_status,actor_user_id,note,occurred_at from return_request_events where return_request_id=? order by occurred_at,created_at,id",
         (rs,n)->new ReturnEventResponse(rs.getObject("id",UUID.class),rs.getString("from_status"),rs.getString("to_status"),rs.getObject("actor_user_id",UUID.class),rs.getString("note"),instant(rs,"occurred_at")),id);}
     private void event(UUID id,String from,String to,UUID actor,String note,Instant at){jdbc.update("insert into return_request_events(id,return_request_id,from_status,to_status,actor_user_id,note,occurred_at) values(?,?,?,?,?,?,?)",
@@ -181,7 +188,8 @@ public class ReturnRepository {
     private List<String> strings(String v){try{return mapper.readValue(v,new TypeReference<>(){});}catch(JacksonException e){throw new IllegalStateException(e);}}
     private static String nullable(String v){return v==null||v.isBlank()?null:v.strip();} private static Timestamp ts(Instant v){return Timestamp.from(v);}
     private static Instant instant(ResultSet r,String c)throws SQLException{return r.getTimestamp(c).toInstant();} private static Instant nullableInstant(ResultSet r,String c)throws SQLException{Timestamp t=r.getTimestamp(c);return t==null?null:t.toInstant();}
-    public record ReturnableOrder(UUID shopOrderId,UUID orderId,UUID shopId,String number,String status,Instant completedAt,UUID buyerId,String paymentMethod,int returnDays,UUID paymentId,String paymentStatus,String codStatus){}
+    /** claimDeadlineAt: stored deadline of the claim window, or null when it is closed (buyer confirmed receipt). */
+    public record ReturnableOrder(UUID shopOrderId,UUID orderId,UUID shopId,String number,String status,Instant claimDeadlineAt,UUID buyerId,String paymentMethod,UUID paymentId,String paymentStatus,String codStatus){}
     public record ReturnableItem(UUID id,UUID productId,UUID variantId,String name,String sku,int purchased,long lineTotal,int returned,long returnedRefund){}
     public record NewReturnItem(UUID orderItemId,int quantity,long refundMinor){}
     public record ReturnState(UUID id,UUID orderId,UUID shopOrderId,UUID shopId,UUID buyerId,String status,long version,String paymentMethod,UUID paymentId,String paymentStatus,String codStatus){}

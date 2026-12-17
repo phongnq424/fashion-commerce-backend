@@ -1,5 +1,6 @@
 package com.fashioncommerce.fashioncommercebackend.commerce.repository;
 
+import com.fashioncommerce.fashioncommercebackend.commerce.completion.ClaimWindowPolicy;
 import com.fashioncommerce.fashioncommercebackend.commerce.dto.CommerceDtos.*;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
@@ -16,13 +17,32 @@ import java.util.*;
 public class ShopOrderRepository {
     private final JdbcTemplate jdbc;
     private final ObjectMapper mapper;
+    private final ClaimWindowPolicy claimWindow;
     private final com.fashioncommerce.fashioncommercebackend.common.asset.AssetUrlResolver assetUrls;
 
     public ShopOrderRepository(JdbcTemplate jdbc, ObjectMapper mapper,
-                               com.fashioncommerce.fashioncommercebackend.common.asset.AssetUrlResolver assetUrls) {
+                               com.fashioncommerce.fashioncommercebackend.common.asset.AssetUrlResolver assetUrls,
+                               ClaimWindowPolicy claimWindow) {
         this.jdbc = jdbc;
         this.mapper = mapper;
         this.assetUrls = assetUrls;
+        this.claimWindow = claimWindow;
+    }
+
+    /**
+     * SQL value of a shop order's claim deadline: carrier delivery time + the shop's return window AT THIS MOMENT.
+     * Written once (coalesce keeps an existing deadline), so later changes to shop settings never move it.
+     */
+    private String claimDeadlineSql() {
+        return "coalesce((select sh.delivered_at from shipments sh where sh.shop_order_id=shop_orders.id),now())"
+                + " + " + claimWindow.intervalSql(
+                "(select ss.return_window_days from shop_settings ss where ss.shop_id=shop_orders.shop_id)");
+    }
+
+    /** Self-healing for delivered orders that have no deadline yet (e.g. delivered before the column existed). */
+    public int fillMissingClaimDeadlines() {
+        return jdbc.update("update shop_orders set claim_deadline_at=" + claimDeadlineSql()
+                + " where status='DELIVERED' and claim_deadline_at is null");
     }
 
     public List<ShopOrderSummaryResponse> summaries(UUID shopId, String status, int limitPlusOne, int offset) {
@@ -76,6 +96,7 @@ public class ShopOrderRepository {
             case "PROCESSING" -> ",confirmed_at=coalesce(confirmed_at,now())";
             case "CANCELLED" -> ",cancelled_at=coalesce(cancelled_at,now())";
             case "COMPLETED" -> ",completed_at=coalesce(completed_at,now())";
+            case "DELIVERED" -> ",claim_deadline_at=coalesce(claim_deadline_at," + claimDeadlineSql() + ")";
             default -> "";
         };
         String sellerNote = "PROCESSING".equals(toStatus) ? ",seller_note=coalesce(?,seller_note)" : "";

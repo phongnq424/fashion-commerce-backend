@@ -111,10 +111,15 @@ public final class CommerceDtos {
             String productName, Map<String, String> options, long unitPriceMinor,
             int quantity, long discountMinor, long lineTotalMinor, String imageUrl) { }
 
+    /**
+     * returnDeadlineAt: hạn trả hàng đã chốt lúc giao (null nếu chưa giao hoặc người mua đã xác nhận nhận hàng).
+     * returnable: người mua còn tạo được yêu cầu trả hàng ngay lúc này (còn hạn và còn sản phẩm chưa trả).
+     */
     public record ShopOrderResponse(
             UUID id, UUID shopId, String shopOrderNumber, String status,
             long itemsSubtotalMinor, long shippingFeeMinor, long discountTotalMinor,
-            long totalMinor, List<OrderItemResponse> items, ShipmentResponse shipment) { }
+            long totalMinor, List<OrderItemResponse> items, ShipmentResponse shipment,
+            Instant returnDeadlineAt, boolean returnable) { }
 
     public record OrderResponse(
             UUID id, String orderNumber, String status, String currency,

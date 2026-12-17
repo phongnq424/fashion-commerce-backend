@@ -1,5 +1,8 @@
 package com.fashioncommerce.fashioncommercebackend.finance;
 
+import com.fashioncommerce.fashioncommercebackend.finance.bank.BankAccountDtos.BankAccountResponse;
+import com.fashioncommerce.fashioncommercebackend.finance.bank.BankAccountDtos.BankSnapshot;
+import com.fashioncommerce.fashioncommercebackend.finance.bank.BankAccountRepository;
 import com.fashioncommerce.fashioncommercebackend.common.audit.AuditLogRepository;
 import com.fashioncommerce.fashioncommercebackend.common.exception.ApiException;
 import com.fashioncommerce.fashioncommercebackend.common.notification.NotificationRepository;
@@ -23,10 +26,12 @@ public class ShopFinanceService {
     private final ShopFinanceRepository finances;
     private final AuditLogRepository audit;
     private final NotificationRepository notifications;
+    private final BankAccountRepository bankAccounts;
 
     public ShopFinanceService(ShopFinanceRepository finances, AuditLogRepository audit,
-                              NotificationRepository notifications) {
+                              NotificationRepository notifications, BankAccountRepository bankAccounts) {
         this.finances = finances; this.audit = audit; this.notifications = notifications;
+        this.bankAccounts = bankAccounts;
     }
 
     @Transactional
@@ -71,9 +76,13 @@ public class ShopFinanceService {
             }
             return existing.get();
         }
+        // Chỉ chi tiền vào tài khoản đã được tài chính nền tảng xác minh; lệnh giữ ảnh chụp tài khoản lúc tạo.
+        BankAccountResponse bank = bankAccounts.forShop(shopId).filter(BankAccountResponse::verified)
+                .orElseThrow(() -> conflict("PAYOUT_BANK_ACCOUNT_NOT_VERIFIED",
+                        "Add a bank account and wait for it to be verified before requesting a payout"));
         try {
             PayoutResponse response = finances.createPayout(actor, shopId, key,
-                    request.amountMinor(), request.note());
+                    request.amountMinor(), request.note(), BankSnapshot.of(bank));
             audit.record(actor, shopId, "SHOP_PAYOUT_REQUESTED", "SHOP_PAYOUT", response.id(),
                     Map.of("amountMinor", response.amountMinor(), "currency", response.currency()));
             return response;
@@ -213,7 +222,8 @@ public class ShopFinanceService {
         return finances.settings(shopId).orElseThrow();
     }
 
-    @Transactional(readOnly = true)
+    // settings() also initializes missing defaults, so this transaction must permit writes.
+    @Transactional
     @PreAuthorize("@platformAuthorization.hasPermission(authentication, 'platform.finance.manage')")
     public FinanceSettingsResponse adminSettings(UUID shopId) {
         requireShop(shopId);

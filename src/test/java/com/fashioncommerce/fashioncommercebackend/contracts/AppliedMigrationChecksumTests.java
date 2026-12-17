@@ -17,6 +17,10 @@ class AppliedMigrationChecksumTests {
         assertChecksum("V29__delivery_cod_settlement_separation.sql", 671412448);
     }
 
+    @Test void appliedAvatarV31RemainsUnchanged() throws Exception {
+        assertChecksum("V31__user_cloudinary_avatar.sql", 484184282);
+    }
+
     private static void assertChecksum(String file, int expected) throws Exception {
         CRC32 checksum = new CRC32();
         for (String line : Files.readAllLines(Path.of("src/main/resources/db/migration", file), StandardCharsets.UTF_8)) {

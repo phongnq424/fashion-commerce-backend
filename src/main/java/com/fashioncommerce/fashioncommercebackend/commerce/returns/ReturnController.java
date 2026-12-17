@@ -8,6 +8,7 @@ import com.fashioncommerce.fashioncommercebackend.commerce.returns.ReturnDtos.Re
 import com.fashioncommerce.fashioncommercebackend.commerce.returns.ReturnDtos.ReturnResponse;
 import com.fashioncommerce.fashioncommercebackend.commerce.returns.ReturnDtos.ReturnSummaryResponse;
 import com.fashioncommerce.fashioncommercebackend.common.response.SliceResponse;
+import com.fashioncommerce.fashioncommercebackend.finance.bank.BankAccountDtos.BankAccountResponse;
 import com.fashioncommerce.fashioncommercebackend.common.asset.MediaUploadService.MediaResponse;
 import com.fashioncommerce.fashioncommercebackend.security.principal.CurrentIdentity;
 import jakarta.validation.Valid;
@@ -107,6 +108,11 @@ public class ReturnController {
             @PathVariable UUID returnId, @Valid @RequestBody(required = false) ReceiveReturnRequest request) {
         ReceiveReturnRequest body = request == null ? new ReceiveReturnRequest(null, null) : request;
         return service.receive(userId(authentication), shopId, returnId, body);
+    }
+
+    @GetMapping("/shops/{shopId}/returns/{returnId}/refund-account")
+    public BankAccountResponse refundAccount(@PathVariable UUID shopId, @PathVariable UUID returnId) {
+        return service.refundAccount(shopId, returnId);
     }
 
     @PostMapping("/shops/{shopId}/returns/{returnId}/manual-cod-refund")

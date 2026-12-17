@@ -32,11 +32,23 @@ public final class FinanceDtos {
                                        @NotBlank @Size(max = 160) String paymentReference,
                                        @Size(max = 500) String note,
                                        Instant paidAt) { }
+    /** bankCode / bankName / accountNumber / accountHolder: tài khoản nhận tiền chụp lại lúc shop tạo yêu cầu. */
     public record PayoutResponse(UUID id, String payoutNumber, UUID shopId, long amountMinor,
                                  String currency, String status, String sellerNote, String decisionNote,
                                  UUID requestedBy, UUID reviewedBy, Instant reviewedAt,
                                  UUID paidBy, Instant paidAt, String paymentReference,
-                                 long version, Instant createdAt, Instant updatedAt) { }
+                                 long version, Instant createdAt, Instant updatedAt,
+                                 String bankCode, String bankName, String accountNumber, String accountHolder) {
+        public PayoutResponse(UUID id, String payoutNumber, UUID shopId, long amountMinor,
+                              String currency, String status, String sellerNote, String decisionNote,
+                              UUID requestedBy, UUID reviewedBy, Instant reviewedAt,
+                              UUID paidBy, Instant paidAt, String paymentReference,
+                              long version, Instant createdAt, Instant updatedAt) {
+            this(id, payoutNumber, shopId, amountMinor, currency, status, sellerNote, decisionNote, requestedBy,
+                    reviewedBy, reviewedAt, paidBy, paidAt, paymentReference, version, createdAt, updatedAt,
+                    null, null, null, null);
+        }
+    }
 
     public record ReportPeriod(LocalDate from, LocalDate to, String timezone) { }
     public record OrderMetrics(long placed, long completed, long cancelled, long returned,

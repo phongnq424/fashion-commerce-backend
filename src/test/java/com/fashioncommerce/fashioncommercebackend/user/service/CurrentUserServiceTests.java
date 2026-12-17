@@ -17,6 +17,12 @@ import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 class CurrentUserServiceTests {
+    @Test void currentProfileIncludesTheStoredCloudinaryAvatarOnEveryLoad() {
+        User user = new User(userId, "person@example.com", null, "Person", now);
+        user.changeAvatar("https://images.example/avatar.jpg", now);
+        when(users.findById(userId)).thenReturn(Optional.of(user));
+        assertThat(service.currentUser(userId).avatarUrl()).isEqualTo("https://images.example/avatar.jpg");
+    }
     private final UserRepository users = mock(UserRepository.class);
     private final UserCredentialRepository credentials = mock(UserCredentialRepository.class);
     private final UserSessionRepository sessions = mock(UserSessionRepository.class);
@@ -27,7 +33,8 @@ class CurrentUserServiceTests {
     private final Instant now = Instant.parse("2026-11-16T04:00:00Z");
     private final UUID userId = UUID.randomUUID();
     private final CurrentUserService service = new CurrentUserService(users, credentials, sessions,
-            authorization, revoked, audit, passwords, Clock.fixed(now, ZoneOffset.UTC));
+            authorization, revoked, audit, passwords, Clock.fixed(now, ZoneOffset.UTC),
+            new com.fashioncommerce.fashioncommercebackend.common.asset.AssetUrlResolver(""));
 
     @Test void sensitiveProfileChangeRequiresCurrentPassword() {
         User user = new User(userId, "old@example.com", "+84901234567", "Old", now, now);

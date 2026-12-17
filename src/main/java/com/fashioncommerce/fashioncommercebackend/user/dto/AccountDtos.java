@@ -14,7 +14,9 @@ public final class AccountDtos {
     public record AccountResponse(
             UUID id, String email, String phone, String displayName, String status,
             Instant emailVerifiedAt, Instant phoneVerifiedAt, Instant lastLoginAt,
-            Instant createdAt, List<String> roles) { }
+            Instant createdAt, List<String> roles, String avatarKey, String avatarUrl) { }
+
+    public record AvatarResponse(String avatarKey, String avatarUrl) { }
 
     public record UpdateAccountRequest(
             @Email @Size(max = 320) String email,

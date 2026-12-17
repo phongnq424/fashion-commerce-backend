@@ -78,6 +78,7 @@ public final class ReturnDtos {
             Instant occurredAt) {
     }
 
+    /** bankCode / bankName / accountNumber / accountHolder: tài khoản người mua đã nhận tiền (hoàn tiền tay COD). */
     public record RefundResponse(
             UUID id,
             String refundNumber,
@@ -86,7 +87,16 @@ public final class ReturnDtos {
             String status,
             String reference,
             UUID processedBy,
-            Instant processedAt) {
+            Instant processedAt,
+            String bankCode,
+            String bankName,
+            String accountNumber,
+            String accountHolder) {
+        public RefundResponse(UUID id, String refundNumber, long amountMinor, String method, String status,
+                              String reference, UUID processedBy, Instant processedAt) {
+            this(id, refundNumber, amountMinor, method, status, reference, processedBy, processedAt,
+                    null, null, null, null);
+        }
     }
 
     public record ReturnResponse(

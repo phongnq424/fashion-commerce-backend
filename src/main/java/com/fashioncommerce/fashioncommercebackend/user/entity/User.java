@@ -15,6 +15,7 @@ public class User {
     @Column(name = "email_verified_at") private Instant emailVerifiedAt;
     @Column(name = "phone_verified_at") private Instant phoneVerifiedAt;
     @Column(name = "last_login_at") private Instant lastLoginAt;
+    @Column(name = "avatar_key", length = 500) private String avatarKey;
     @Column(name = "created_at", nullable = false, updatable = false) private Instant createdAt;
     @Column(name = "updated_at", nullable = false) private Instant updatedAt;
 
@@ -36,6 +37,8 @@ public class User {
     public Instant getLastLoginAt() { return lastLoginAt; }
     public Instant getPhoneVerifiedAt() { return phoneVerifiedAt; }
     public Instant getCreatedAt() { return createdAt; }
+    public String getAvatarKey() { return avatarKey; }
+    public void changeAvatar(String key, Instant now) { avatarKey = key; updatedAt = now; }
     public boolean isActive() { return "ACTIVE".equals(status); }
     public void loggedIn(Instant now) { lastLoginAt = now; updatedAt = now; }
     public void updateProfile(String newEmail, String newPhone, String newDisplayName, Instant now) {

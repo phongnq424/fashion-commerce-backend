@@ -1,5 +1,8 @@
 package com.fashioncommerce.fashioncommercebackend.finance;
 
+import com.fashioncommerce.fashioncommercebackend.finance.bank.BankAccountDtos.BankAccountResponse;
+import com.fashioncommerce.fashioncommercebackend.finance.bank.BankAccountDtos.BankSnapshot;
+import com.fashioncommerce.fashioncommercebackend.finance.bank.BankAccountRepository;
 import com.fashioncommerce.fashioncommercebackend.common.audit.AuditLogRepository;
 import com.fashioncommerce.fashioncommercebackend.common.exception.ApiException;
 import com.fashioncommerce.fashioncommercebackend.common.notification.NotificationRepository;
@@ -8,6 +11,12 @@ import com.fashioncommerce.fashioncommercebackend.finance.ShopFinanceRepository.
 import com.fashioncommerce.fashioncommercebackend.finance.ShopFinanceRepository.PayoutState;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.aop.framework.ProxyFactory;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.TransactionStatus;
+import org.springframework.transaction.annotation.AnnotationTransactionAttributeSource;
+import org.springframework.transaction.interceptor.TransactionInterceptor;
 
 import java.time.Instant;
 import java.time.LocalDate;
@@ -24,6 +33,10 @@ class ShopFinanceServiceTests {
     private final ShopFinanceRepository finances = mock(ShopFinanceRepository.class);
     private final AuditLogRepository audit = mock(AuditLogRepository.class);
     private final NotificationRepository notifications = mock(NotificationRepository.class);
+    private final BankAccountRepository bankAccounts = mock(BankAccountRepository.class);
+    private final BankAccountResponse verifiedBank = new BankAccountResponse(UUID.randomUUID(), "SHOP", null, null,
+            "VCB", "Vietcombank", "0123456789", "NGUYEN VAN A", "VERIFIED", null, Instant.now(), 1, Instant.now(),
+            null, null);
     private final UUID actor = UUID.randomUUID();
     private final UUID shopId = UUID.randomUUID();
     private final UUID payoutId = UUID.randomUUID();
@@ -31,9 +44,10 @@ class ShopFinanceServiceTests {
 
     @BeforeEach
     void setUp() {
-        reset(finances, audit, notifications);
-        service = new ShopFinanceService(finances, audit, notifications);
+        reset(finances, audit, notifications, bankAccounts);
+        service = new ShopFinanceService(finances, audit, notifications, bankAccounts);
         lenient().when(finances.shopExists(shopId)).thenReturn(true);
+        lenient().when(bankAccounts.forShop(shopId)).thenReturn(Optional.of(verifiedBank));
     }
 
     @Test
@@ -44,8 +58,29 @@ class ShopFinanceServiceTests {
         assertThat(service.requestPayout(actor, shopId, "request-1234",
                 new CreatePayoutRequest(200_000, "weekly"))).isSameAs(existing);
 
-        verify(finances, never()).createPayout(any(), any(), anyString(), anyLong(), any());
+        verify(finances, never()).createPayout(any(), any(), anyString(), anyLong(), any(), any());
         verifyNoInteractions(audit, notifications);
+    }
+
+    @Test
+    void payoutNeedsAVerifiedBankAccountAndSnapshotsIt() {
+        when(finances.payoutByKey(shopId, "request-1234")).thenReturn(Optional.empty());
+        when(bankAccounts.forShop(shopId)).thenReturn(Optional.of(new BankAccountResponse(UUID.randomUUID(), "SHOP",
+                shopId, null, "VCB", "Vietcombank", "0123456789", "NGUYEN VAN A", "PENDING", null, null, 0,
+                Instant.now(), null, null)));
+
+        assertThatThrownBy(() -> service.requestPayout(actor, shopId, "request-1234",
+                new CreatePayoutRequest(200_000, null)))
+                .isInstanceOfSatisfying(ApiException.class,
+                        ex -> assertThat(ex.getCode()).isEqualTo("PAYOUT_BANK_ACCOUNT_NOT_VERIFIED"));
+        verify(finances, never()).createPayout(any(), any(), anyString(), anyLong(), any(), any());
+
+        when(bankAccounts.forShop(shopId)).thenReturn(Optional.of(verifiedBank));
+        when(finances.createPayout(eq(actor), eq(shopId), eq("request-1234"), eq(200_000L), any(), any()))
+                .thenReturn(payout("REQUESTED", 0, null));
+        service.requestPayout(actor, shopId, "request-1234", new CreatePayoutRequest(200_000, null));
+        verify(finances).createPayout(actor, shopId, "request-1234", 200_000, null,
+                new BankSnapshot("VCB", "0123456789", "NGUYEN VAN A"));
     }
 
     @Test
@@ -64,7 +99,7 @@ class ShopFinanceServiceTests {
     @Test
     void insufficientAvailableBalanceIsReportedAsAConflict() {
         when(finances.payoutByKey(shopId, "request-1234")).thenReturn(Optional.empty());
-        when(finances.createPayout(actor, shopId, "request-1234", 200_000, null))
+        when(finances.createPayout(eq(actor), eq(shopId), eq("request-1234"), eq(200_000L), any(), any()))
                 .thenThrow(new FinanceRuleException("PAYOUT_BALANCE_INSUFFICIENT"));
 
         assertThatThrownBy(() -> service.requestPayout(actor, shopId, "request-1234",
@@ -136,6 +171,30 @@ class ShopFinanceServiceTests {
 
         assertThat(service.adminSettings(shopId)).isSameAs(settings);
         verify(finances).shopExists(shopId);
+    }
+
+    @Test
+    void platformSettingsCanInitializeDefaultsInsideAWritableTransaction() {
+        PlatformTransactionManager manager = mock(PlatformTransactionManager.class);
+        TransactionStatus transaction = mock(TransactionStatus.class);
+        when(manager.getTransaction(any())).thenAnswer(invocation -> {
+            TransactionDefinition definition = invocation.getArgument(0);
+            assertThat(definition.isReadOnly()).as("Settings initializes finance rows in PostgreSQL").isFalse();
+            return transaction;
+        });
+        FinanceSettingsResponse defaults = new FinanceSettingsResponse(shopId, 500, 100_000, 0, Instant.now());
+        when(finances.settings(shopId)).thenReturn(Optional.of(defaults));
+        ProxyFactory factory = new ProxyFactory(service);
+        TransactionInterceptor interceptor = new TransactionInterceptor();
+        interceptor.setTransactionManager(manager);
+        interceptor.setTransactionAttributeSource(new AnnotationTransactionAttributeSource());
+        factory.addAdvice(interceptor);
+
+        assertThat(((ShopFinanceService) factory.getProxy()).adminSettings(shopId)).isSameAs(defaults);
+
+        verify(manager).commit(transaction);
+        verify(finances).settings(shopId);
+        verifyNoInteractions(audit, notifications);
     }
 
     private PayoutResponse payout(String status, long version, String reference) {

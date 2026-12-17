@@ -371,7 +371,8 @@ public class OrderRepository {
         List<ShopOrderResponse> shops = shopRows.stream().map(shop -> new ShopOrderResponse(
                 shop.id(), shop.shopId(), shop.number(), shop.status(), shop.itemsSubtotalMinor(),
                 shop.shippingFeeMinor(), shop.discountTotalMinor(), shop.totalMinor(),
-                items.getOrDefault(shop.id(), List.of()), shipments.shipment(shop.id()).orElse(null))).toList();
+                items.getOrDefault(shop.id(), List.of()), shipments.shipment(shop.id()).orElse(null),
+                shop.returnDeadlineAt(), shop.returnable())).toList();
         PaymentResponse payment = paymentByOrder(order.id()).map(this::paymentResponse).orElse(null);
         return new OrderResponse(order.id(), order.orderNumber(), order.status(), order.currency(),
                 order.paymentMethod(), order.recipient(), order.itemsSubtotalMinor(), order.shippingFeeMinor(),
@@ -391,12 +392,24 @@ public class OrderRepository {
 
     private List<ShopOrderRow> shopOrders(UUID orderId) {
         return jdbc.query("""
-                select id,shop_id,shop_order_number,status,items_subtotal_minor,shipping_fee_minor,
-                       discount_total_minor,total_minor from shop_orders where order_id=? order by created_at,id
+                select so.id,so.shop_id,so.shop_order_number,so.status,so.items_subtotal_minor,so.shipping_fee_minor,
+                       so.discount_total_minor,so.total_minor,
+                       -- Người mua đã xác nhận nhận hàng thì hết quyền trả hàng (cùng quy tắc với ReturnService).
+                       case when so.buyer_received_confirmed_at is null then so.claim_deadline_at end return_deadline_at,
+                       (so.status in ('DELIVERED','COMPLETED','RETURNED')
+                        and so.buyer_received_confirmed_at is null
+                        and so.claim_deadline_at > now()
+                        and exists(select 1 from order_items oi where oi.shop_order_id=so.id
+                                   and oi.quantity > coalesce((select sum(ri.quantity) from return_items ri
+                                        join return_requests rr on rr.id=ri.return_request_id
+                                        where ri.order_item_id=oi.id and rr.status not in ('REJECTED','CANCELLED')),0)))
+                       returnable
+                from shop_orders so where so.order_id=? order by so.created_at,so.id
                 """, (rs, row) -> new ShopOrderRow(rs.getObject("id", UUID.class),
                 rs.getObject("shop_id", UUID.class), rs.getString("shop_order_number"), rs.getString("status"),
                 rs.getLong("items_subtotal_minor"), rs.getLong("shipping_fee_minor"),
-                rs.getLong("discount_total_minor"), rs.getLong("total_minor")), orderId);
+                rs.getLong("discount_total_minor"), rs.getLong("total_minor"),
+                nullableInstant(rs, "return_deadline_at"), rs.getBoolean("returnable")), orderId);
     }
 
     private List<OrderItemWithShop> orderItems(UUID orderId) {
@@ -536,6 +549,7 @@ public class OrderRepository {
                                  String status, int quantityOnHand, int quantityReserved) { }
     private record ShopOrderRow(UUID id, UUID shopId, String number, String status,
                                 long itemsSubtotalMinor, long shippingFeeMinor,
-                                long discountTotalMinor, long totalMinor) { }
+                                long discountTotalMinor, long totalMinor,
+                                Instant returnDeadlineAt, boolean returnable) { }
     private record OrderItemWithShop(UUID shopOrderId, OrderItemResponse item) { }
 }

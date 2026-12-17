@@ -39,9 +39,11 @@ import static org.hamcrest.Matchers.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
-@WebMvcTest(controllers = {AuthenticationController.class, CurrentUserController.class}, properties = {"spring.config.import=", "debug=false"})
+@WebMvcTest(controllers = {AuthenticationController.class, CurrentUserController.class,
+        com.fashioncommerce.fashioncommercebackend.user.controller.UserAvatarController.class}, properties = {"spring.config.import=", "debug=false"})
 @Import({SecurityConfiguration.class, JwtConfiguration.class, SecurityErrorHandler.class, ApiExceptionHandler.class,
-        CurrentUserService.class, PlatformAuthorizationService.class})
+        CurrentUserService.class, PlatformAuthorizationService.class,
+        com.fashioncommerce.fashioncommercebackend.user.service.UserAvatarService.class})
 class SecurityHttpTests {
     @Autowired MockMvc mvc;
     @Autowired JwtEncoder encoder;
@@ -52,6 +54,9 @@ class SecurityHttpTests {
     @MockitoBean AuditLogRepository audit;
     @MockitoBean RevokedAccessTokenRepository revokedAccessTokens;
     @MockitoBean AuthorizationRepository authorization;
+    @MockitoBean com.fashioncommerce.fashioncommercebackend.common.asset.AssetUrlResolver assetUrls;
+    @MockitoBean com.fashioncommerce.fashioncommercebackend.common.asset.CloudinaryMediaStorage avatarStorage;
+    @MockitoBean org.springframework.transaction.PlatformTransactionManager transactionManager;
     private static final String KEY;
     static { byte[] bytes = new byte[32]; new SecureRandom().nextBytes(bytes); KEY = Base64.getEncoder().encodeToString(bytes); }
     private final UUID userId = UUID.randomUUID();
@@ -74,6 +79,32 @@ class SecurityHttpTests {
     @Test void protectedEndpointWithoutTokenReturnsJson401() throws Exception {
         mvc.perform(get("/api/v1/users/me")).andExpect(status().isUnauthorized()).andExpect(jsonPath("$.code").value("AUTH_UNAUTHORIZED"))
                 .andExpect(header().string("WWW-Authenticate", "Bearer")).andExpect(jsonPath("$.path").value("/api/v1/users/me"));
+    }
+
+    @Test void avatarUploadNeedsAuthenticationAndOwnUpdatePermission() throws Exception {
+        var file = new org.springframework.mock.web.MockMultipartFile("file", "avatar.png", "image/png", new byte[]{1});
+        mvc.perform(multipart("/api/v1/users/me/avatar").file(file)).andExpect(status().isUnauthorized());
+        when(revokedAccessTokens.isAuthenticationValid(any(), eq(userId))).thenReturn(true);
+        mvc.perform(multipart("/api/v1/users/me/avatar").file(file)
+                .header("Authorization", "Bearer " + access(Instant.now().plusSeconds(900))))
+                .andExpect(status().isForbidden());
+        verifyNoInteractions(avatarStorage);
+    }
+
+    @Test void avatarOwnerComesFromTokenRatherThanClientParameter() throws Exception {
+        when(revokedAccessTokens.isAuthenticationValid(any(), eq(userId))).thenReturn(true);
+        when(authorization.hasPlatformPermission(userId, "account.update_own")).thenReturn(true);
+        var user = new User(userId, "person@example.com", null, "Person", Instant.now());
+        when(users.findById(userId)).thenReturn(Optional.of(user));
+        when(users.lockById(userId)).thenReturn(Optional.of(user));
+        when(avatarStorage.uploadUserAvatar(eq(userId), any())).thenReturn("avatar-key");
+        when(avatarStorage.publicUrl("avatar-key")).thenReturn("https://images.example/avatar.png");
+        mvc.perform(multipart("/api/v1/users/me/avatar")
+                .file(new org.springframework.mock.web.MockMultipartFile("file", "avatar.png", "image/png", new byte[]{1}))
+                .param("userId", UUID.randomUUID().toString())
+                .header("Authorization", "Bearer " + access(Instant.now().plusSeconds(900))))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.avatarUrl").value("https://images.example/avatar.png"));
+        verify(avatarStorage).uploadUserAvatar(eq(userId), any());
     }
     @Test void internalErrorDispatchIsNotReplacedByAuthentication401() throws Exception {
         mvc.perform(get("/error")

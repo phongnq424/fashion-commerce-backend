@@ -40,6 +40,11 @@ public class CloudinaryMediaStorage {
         return upload(file, publicId, "upload", "fashion-commerce/public/shops", "fashion-commerce,shop,public");
     }
 
+    public String uploadUserAvatar(UUID userId, MultipartFile file) {
+        String publicId = PREFIX + "public/users/" + userId + "/avatar/" + UUID.randomUUID();
+        return upload(file, publicId, "upload", "fashion-commerce/public/avatars", "fashion-commerce,avatar,public");
+    }
+
     public String uploadDocument(UUID userId, UUID onboardingId, String kind, MultipartFile file) {
         if (!kind.equals("registration") && !kind.equals("front") && !kind.equals("back") && !kind.equals("selfie")) {
             throw new IllegalArgumentException("Unknown document kind");

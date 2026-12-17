@@ -30,14 +30,17 @@ public class CurrentUserService {
     private final AuditLogRepository audit;
     private final PasswordEncoder passwords;
     private final Clock clock;
+    private final com.fashioncommerce.fashioncommercebackend.common.asset.AssetUrlResolver assetUrls;
 
     public CurrentUserService(UserRepository users, UserCredentialRepository credentials,
                               UserSessionRepository sessions, AuthorizationRepository authorization,
                               RevokedAccessTokenRepository revokedAccessTokens, AuditLogRepository audit,
-                              PasswordEncoder passwords, Clock clock) {
+                              PasswordEncoder passwords, Clock clock,
+                              com.fashioncommerce.fashioncommercebackend.common.asset.AssetUrlResolver assetUrls) {
         this.users = users; this.credentials = credentials; this.sessions = sessions;
         this.authorization = authorization; this.revokedAccessTokens = revokedAccessTokens;
         this.audit = audit; this.passwords = passwords; this.clock = clock;
+        this.assetUrls = assetUrls;
     }
 
     @Transactional(readOnly = true)
@@ -128,7 +131,8 @@ public class CurrentUserService {
     private AccountResponse response(User user) {
         return new AccountResponse(user.getId(), user.getEmail(), user.getPhone(), user.getDisplayName(),
                 user.getStatus(), user.getEmailVerifiedAt(), user.getPhoneVerifiedAt(), user.getLastLoginAt(),
-                user.getCreatedAt(), authorization.platformRoles(user.getId()));
+                user.getCreatedAt(), authorization.platformRoles(user.getId()), user.getAvatarKey(),
+                assetUrls.publicUrl(user.getAvatarKey()));
     }
     private static SessionResponse response(UserSession session, Instant now) {
         return new SessionResponse(session.getId(), session.getDeviceLabel(), session.getUserAgent(),

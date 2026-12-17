@@ -1,6 +1,5 @@
 package com.fashioncommerce.fashioncommercebackend.finance.settlement;
 
-import com.fashioncommerce.fashioncommercebackend.commerce.completion.ClaimWindowPolicy;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
@@ -12,27 +11,23 @@ import java.util.*;
 @Repository
 public class SettlementRepository {
     private final JdbcTemplate jdbc;
-    private final ClaimWindowPolicy claimWindow;
 
-    public SettlementRepository(JdbcTemplate jdbc, ClaimWindowPolicy claimWindow) {
+    public SettlementRepository(JdbcTemplate jdbc) {
         this.jdbc = jdbc;
-        this.claimWindow = claimWindow;
     }
 
-    /** Every release condition in one place; used both to find candidates and to re-check under lock. */
+    /**
+     * Every release condition in one place; used both to find candidates and to re-check under lock.
+     * The claim deadline is the one stored on the shop order at delivery, never recomputed from shop settings.
+     */
     private String eligibility() {
-        Long override = claimWindow.overrideSeconds();
-        String window = override == null
-                ? "make_interval(days => coalesce(ss.return_window_days,7))"
-                : "make_interval(secs => " + override + ")";
         return """
                 from shop_orders so
                 join cod_collections c on c.shop_order_id=so.id and c.status='RECONCILED'
                 join shipments sh on sh.shop_order_id=so.id and sh.status='DELIVERED' and sh.delivered_at is not null
-                left join shop_settings ss on ss.shop_id=so.shop_id
                 where so.status='COMPLETED'
-                """ + "  and (so.buyer_received_confirmed_at is not null or sh.delivered_at + " + window
-                + " <= now())\n" + """
+                  and (so.buyer_received_confirmed_at is not null
+                       or (so.claim_deadline_at is not null and so.claim_deadline_at <= now()))
                   and not exists(select 1 from seller_settlement_releases r where r.shop_order_id=so.id)
                   and not exists(select 1 from return_requests rr where rr.shop_order_id=so.id
                                  and rr.status in ('REQUESTED','APPROVED','RETURNING','RECEIVED'))

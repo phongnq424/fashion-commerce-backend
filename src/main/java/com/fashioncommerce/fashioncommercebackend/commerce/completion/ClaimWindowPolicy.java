@@ -8,8 +8,10 @@ import java.time.Instant;
 
 /**
  * The buyer claim window (return/complaint period) counted from carrier-verified delivery.
- * The same policy gates returns, automatic order completion and seller settlement, so a seller is
- * never paid while the buyer can still claim. The override exists only to shorten demos locally.
+ * It is applied ONCE, when the carrier confirms delivery, and stored as shop_orders.claim_deadline_at.
+ * Returns, automatic order completion and seller settlement all read that stored deadline, so a seller is
+ * never paid while the buyer can still claim, and a later change of the shop's return days cannot reopen
+ * an order that was already closed or settled. The override exists only to shorten demos locally.
  */
 @Component
 public class ClaimWindowPolicy {
@@ -29,6 +31,17 @@ public class ClaimWindowPolicy {
     /** Seconds to add in SQL, or null to use each shop's return_window_days. */
     public Long overrideSeconds() {
         return override == null ? null : override.toSeconds();
+    }
+
+    /**
+     * SQL interval of the claim window, used once per shop order to fix its claim_deadline_at at delivery.
+     * {@code returnDaysSql} is an SQL expression yielding the shop's return_window_days (may be null -> 7).
+     */
+    public String intervalSql(String returnDaysSql) {
+        Long seconds = overrideSeconds();
+        return seconds != null
+                ? "make_interval(secs => " + seconds + ")"
+                : "make_interval(days => coalesce(" + returnDaysSql + ",7))";
     }
 
     public boolean isOpen(Instant receivedAt, int shopReturnDays, Instant now) {
