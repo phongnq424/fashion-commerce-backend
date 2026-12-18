@@ -66,10 +66,10 @@ public class ReturnService {
                 .orElseThrow(ReturnService::notEligible);
         requireClaimWindow(order);
         // Đơn COD được hoàn tiền bằng chuyển khoản tay -> người mua phải khai tài khoản nhận tiền trước.
-        if ("COD".equals(order.paymentMethod()) && bankAccounts.forUser(buyerId)
+        if (Set.of("COD","VIETQR").contains(order.paymentMethod()) && bankAccounts.forUser(buyerId)
                 .filter(account -> !"REJECTED".equals(account.status())).isEmpty()) {
             throw new ApiException(HttpStatus.UNPROCESSABLE_CONTENT, "RETURN_REFUND_ACCOUNT_REQUIRED",
-                    "Add a bank account to receive the COD refund before requesting a return");
+                    "Add a bank account to receive the refund before requesting a return");
         }
 
         Map<UUID, Integer> requestedQuantities = new LinkedHashMap<>();
@@ -214,6 +214,7 @@ public class ReturnService {
         // Include this request in the full-return query. Transaction rollback protects both state and inventory.
         returns.transition(state, "RECEIVED", actorId, request.note(), receivedAt);
         returns.restock(state, actorId);
+        returns.queueVietQrRefund(state,detail.requestedRefundMinor());
         notifications.create(state.buyerId(), "RETURN_RECEIVED", "Shop đã nhận hàng trả",
                 "Shop đã nhận và kiểm tra hàng trả.",
                 Map.of("returnId", returnId.toString(), "status", "RECEIVED"));

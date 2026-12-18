@@ -48,9 +48,12 @@ class PaymentStrategyTests {
                 new DeferredGatewayPaymentStrategy(PaymentMethod.VNPAY, "VNPay", disabled),
                 new CodPaymentStrategy(),
                 new DeferredGatewayPaymentStrategy(PaymentMethod.ZALOPAY, "ZaloPay", disabled),
-                new DeferredGatewayPaymentStrategy(PaymentMethod.MOMO, "MoMo", disabled)));
+                new DeferredGatewayPaymentStrategy(PaymentMethod.MOMO, "MoMo", disabled),
+                new com.fashioncommerce.fashioncommercebackend.commerce.payment.vietqr.VietQrStrategy(
+                    new com.fashioncommerce.fashioncommercebackend.commerce.payment.vietqr.VietQrProperties(false,null,null,null,null,null,null,null),
+                    org.mockito.Mockito.mock(com.fashioncommerce.fashioncommercebackend.commerce.payment.vietqr.VietQrRepository.class))));
 
         assertThat(registry.all()).extracting(PaymentMethodStrategy::method)
-                .containsExactly(PaymentMethod.COD, PaymentMethod.MOMO, PaymentMethod.ZALOPAY, PaymentMethod.VNPAY);
+                .containsExactly(PaymentMethod.COD, PaymentMethod.MOMO, PaymentMethod.ZALOPAY, PaymentMethod.VNPAY, PaymentMethod.VIETQR);
     }
 }

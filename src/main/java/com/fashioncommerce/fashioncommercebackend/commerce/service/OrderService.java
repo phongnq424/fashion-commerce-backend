@@ -136,6 +136,7 @@ public class OrderService {
         orders.insertPaymentIntent(orderId, orderNumber + "-" + request.paymentMethod(), request.paymentMethod(),
                 preparation.provider(), snapshot.grandTotalMinor(), snapshot.currency(), preparation.paymentStatus(),
                 preparation.providerPaymentId(), preparation.checkoutUrl(), preparation.expiresAt());
+        strategy.registered(orderId);
 
         if (!commerce.consumeCheckoutSnapshot(snapshot.id(), orderId)) {
             throw checkoutChanged("Checkout snapshot is no longer available");

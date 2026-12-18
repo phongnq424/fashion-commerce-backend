@@ -72,6 +72,24 @@ class ShopOrderServiceTests {
     }
 
     @Test
+    void sellerCannotConfirmBeforeVerifiedOnlinePayment() {
+        when(shopOrders.forUpdate(shopId,shopOrderId)).thenReturn(Optional.of(state("PENDING_CONFIRMATION")));
+        when(orders.paymentBlocksShop(orderId)).thenReturn(true);
+        assertThatThrownBy(()->service.confirm(actor,shopId,shopOrderId,null))
+                .isInstanceOfSatisfying(ApiException.class,ex->assertThat(ex.getCode()).isEqualTo("ORDER_PAYMENT_REQUIRED"));
+        verify(shopOrders,never()).transition(any(),any(),any(),any());
+    }
+
+    @Test
+    void sellerCannotPrepareBeforeVerifiedOnlinePayment() {
+        when(shopOrders.forUpdate(shopId,shopOrderId)).thenReturn(Optional.of(state("PROCESSING")));
+        when(orders.paymentBlocksShop(orderId)).thenReturn(true);
+        assertThatThrownBy(()->service.readyToShip(actor,shopId,shopOrderId))
+                .isInstanceOfSatisfying(ApiException.class,ex->assertThat(ex.getCode()).isEqualTo("ORDER_PAYMENT_REQUIRED"));
+        verify(shopOrders,never()).transition(any(),any(),any(),any());
+    }
+
+    @Test
     void rejectsUnknownListStatusBeforeQueryingDatabase() {
         assertThatThrownBy(() -> service.list(shopId, "unknown", 20, 0))
                 .isInstanceOfSatisfying(ApiException.class,

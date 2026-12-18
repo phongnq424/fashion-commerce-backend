@@ -23,20 +23,28 @@ public class SettlementRepository {
     private String eligibility() {
         return """
                 from shop_orders so
-                join cod_collections c on c.shop_order_id=so.id and c.status='RECONCILED'
+                join orders o on o.id=so.order_id
+                left join cod_collections c on c.shop_order_id=so.id and c.status='RECONCILED'
+                left join payment_intents p on p.order_id=o.id and p.method='VIETQR' and p.status='PAID'
+                left join vietqr_payment_requests q on q.payment_intent_id=p.id
                 join shipments sh on sh.shop_order_id=so.id and sh.status='DELIVERED' and sh.delivered_at is not null
                 where so.status='COMPLETED'
+                  and ((o.payment_method='COD' and c.id is not null) or (o.payment_method='VIETQR' and p.id is not null))
                   and (so.buyer_received_confirmed_at is not null
                        or (so.claim_deadline_at is not null and so.claim_deadline_at <= now()))
                   and not exists(select 1 from seller_settlement_releases r where r.shop_order_id=so.id)
                   and not exists(select 1 from return_requests rr where rr.shop_order_id=so.id
                                  and rr.status in ('REQUESTED','APPROVED','RETURNING','RECEIVED'))
                   and not exists(select 1 from shipping_disputes d where d.shipment_id=sh.id and d.status='OPEN')
+                  and not exists(select 1 from vietqr_payment_cases vc where vc.payment_intent_id=p.id and vc.status='OPEN'
+                                 and (vc.shop_order_id is null or vc.shop_order_id=so.id))
                 """;
     }
 
     private static final String COLUMNS = """
-            select so.id shop_order_id,so.shop_id,c.id cod_collection_id,c.collected_amount_minor,sh.provider_mode,
+            select so.id shop_order_id,so.shop_id,c.id cod_collection_id,
+                   coalesce(c.collected_amount_minor,so.total_minor) collected_amount_minor,sh.provider_mode,
+                   coalesce(p.id,c.payment_intent_id) payment_intent_id,coalesce(q.environment='SANDBOX',false) simulated_payment,
                    so.buyer_received_confirmed_at is not null buyer_confirmed,
                    (select coalesce(sum(rf.amount_minor),0) from refunds rf
                     where rf.shop_order_id=so.id and rf.status='SUCCEEDED') refunded
@@ -56,14 +64,14 @@ public class SettlementRepository {
         long refunded = Math.min(candidate.refundedMinor(), candidate.collectedMinor());
         return jdbc.update("""
                 insert into seller_settlement_releases(shop_id,shop_order_id,cod_collection_id,provider_mode,
-                    ledger_mode,collected_minor,refunded_minor,release_reason)
-                values (?,?,?,?,?,?,?,?) on conflict do nothing
+                    ledger_mode,collected_minor,refunded_minor,release_reason,payment_intent_id)
+                values (?,?,?,?,?,?,?,?,?) on conflict do nothing
                 """, candidate.shopId(), candidate.shopOrderId(), candidate.codCollectionId(), candidate.providerMode(),
                 ledgerMode, candidate.collectedMinor(), refunded,
-                candidate.buyerConfirmed() ? "BUYER_CONFIRMED" : "CLAIM_WINDOW_EXPIRED") == 1;
+                candidate.buyerConfirmed() ? "BUYER_CONFIRMED" : "CLAIM_WINDOW_EXPIRED",candidate.paymentIntentId()) == 1;
     }
 
-    /** Releases made while sandbox money was only simulated; they still owe the shop a ledger credit. */
+    /** Earlier demo releases, including prepaid QR orders without a COD collection, awaiting ledger credit. */
     public List<SimulatedRelease> simulatedReleases(int limit) {
         return jdbc.query("""
                 select shop_id,shop_order_id,cod_collection_id from seller_settlement_releases
@@ -108,11 +116,17 @@ public class SettlementRepository {
         String mode = rs.getString("provider_mode");
         return new Candidate(rs.getObject("shop_order_id", UUID.class), rs.getObject("shop_id", UUID.class),
                 rs.getObject("cod_collection_id", UUID.class), rs.getLong("collected_amount_minor"), mode,
-                true, rs.getBoolean("buyer_confirmed"), rs.getLong("refunded"));
+                true, rs.getBoolean("buyer_confirmed"), rs.getLong("refunded"),rs.getObject("payment_intent_id",UUID.class),rs.getBoolean("simulated_payment"));
     }
 
     public record Candidate(UUID shopOrderId, UUID shopId, UUID codCollectionId, long collectedMinor,
-                            String providerMode, boolean sandbox, boolean buyerConfirmed, long refundedMinor) { }
+                            String providerMode, boolean sandbox, boolean buyerConfirmed, long refundedMinor,
+                            UUID paymentIntentId,boolean simulatedPayment) {
+        public Candidate(UUID shopOrderId,UUID shopId,UUID codCollectionId,long collectedMinor,String providerMode,
+                         boolean sandbox,boolean buyerConfirmed,long refundedMinor) {
+            this(shopOrderId,shopId,codCollectionId,collectedMinor,providerMode,sandbox,buyerConfirmed,refundedMinor,null,false);
+        }
+    }
 
     public record SimulatedRelease(UUID shopId, UUID shopOrderId, UUID codCollectionId) { }
 

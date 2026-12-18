@@ -13,6 +13,8 @@ public interface PaymentMethodStrategy {
 
     PaymentPreparation prepare(PaymentContext context);
 
+    default void registered(UUID orderId) { }
+
     record PaymentContext(UUID buyerId, UUID checkoutSnapshotId, long amountMinor,
                           String currency, String returnUrl, Instant now, boolean codAllowed) {
         public PaymentContext(UUID buyerId, UUID checkoutSnapshotId, long amountMinor,

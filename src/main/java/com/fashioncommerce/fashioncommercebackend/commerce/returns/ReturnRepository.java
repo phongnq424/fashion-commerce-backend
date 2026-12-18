@@ -136,17 +136,26 @@ public class ReturnRepository {
 
     public RefundResponse refund(ReturnState s,long amount,String reference,UUID actor,Instant at,String note){
         UUID id=UUID.randomUUID();String number="REF-"+UUID.randomUUID().toString().replace("-","").substring(0,20).toUpperCase(Locale.ROOT);
+        String method="VIETQR".equals(s.paymentMethod())?"BANK_TRANSFER":"MANUAL_COD";
         jdbc.update("""
             insert into refunds(id,order_id,shop_order_id,return_request_id,payment_intent_id,refund_number,
             amount_minor,method,provider_refund_id,status,reason,processed_by,processed_at)
-            values(?,?,?,?,?,?,?,'MANUAL_COD',?,'SUCCEEDED',?,?,?)""",id,s.orderId(),s.shopOrderId(),s.id(),s.paymentId(),
-            number,amount,reference.strip(),nullable(note)==null?"Manual COD refund":nullable(note),actor,ts(at));
+            values(?,?,?,?,?,?,?,?,?,'SUCCEEDED',?,?,?)""",id,s.orderId(),s.shopOrderId(),s.id(),s.paymentId(),
+            number,amount,method,reference.strip(),nullable(note)==null?"Manual bank refund":nullable(note),actor,ts(at));
         jdbc.update("insert into refund_events(id,refund_id,from_status,to_status,actor_user_id,reference,note,occurred_at) values(?,?,null,'SUCCEEDED',?,?,?,?)",
             UUID.randomUUID(),id,actor,reference.strip(),nullable(note),ts(at));
         if(jdbc.update("update return_requests set status='REFUNDED',version=version+1 where id=? and status='RECEIVED'",s.id())!=1)
             throw new IllegalStateException("Return state changed while refunding");
         event(s.id(),s.status(),"REFUNDED",actor,note,at);
-        return new RefundResponse(id,number,amount,"MANUAL_COD","SUCCEEDED",reference.strip(),actor,at);
+        return new RefundResponse(id,number,amount,method,"SUCCEEDED",reference.strip(),actor,at);
+    }
+
+    public void queueVietQrRefund(ReturnState state,long amount) {
+        if(!"VIETQR".equals(state.paymentMethod()) || !"PAID".equals(state.paymentStatus())) return;
+        jdbc.update("""
+                insert into vietqr_payment_cases(payment_intent_id,shop_order_id,return_request_id,case_key,reason,amount_minor)
+                values(?,?,?,?,'RETURN_REFUND_REQUIRED',?) on conflict(case_key) do nothing
+                """,state.paymentId(),state.shopOrderId(),state.id(),"RETURN:"+state.id(),amount);
     }
 
     public Optional<ReturnResponse> detailForBuyer(UUID buyerId,UUID id){return detail("rr.buyer_id=?",buyerId,id);}

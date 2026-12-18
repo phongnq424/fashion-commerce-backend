@@ -310,6 +310,48 @@ public class OrderRepository {
         }
     }
 
+    public void commitReservedInventory(List<ReservationRow> reservations, UUID buyerId) {
+        for (ReservationRow r : reservations) {
+            if (!"RESERVED".equals(r.status())) throw new IllegalStateException("Inventory reservation is not payable");
+            if (jdbc.update("""
+                    update inventory_balances set quantity_on_hand=quantity_on_hand-?,quantity_reserved=quantity_reserved-?,version=version+1
+                    where variant_id=? and quantity_on_hand>=? and quantity_reserved>=?
+                    """,r.quantity(),r.quantity(),r.variantId(),r.quantity(),r.quantity())!=1) throw new IllegalStateException("Reserved inventory changed");
+            if (jdbc.update("update inventory_reservations set status='COMMITTED',finalized_at=now() where id=? and status='RESERVED'",r.id())!=1)
+                throw new IllegalStateException("Reservation changed concurrently");
+            jdbc.update("""
+                    insert into inventory_movements(variant_id,shop_id,quantity_delta,quantity_after,reason,reference_type,reference_id,performed_by,note)
+                    values(?,?,?,?,'SALE','ORDER_ITEM',?,?,'Committed after verified payment')
+                    """,r.variantId(),r.shopId(),-r.quantity(),r.quantityOnHand()-r.quantity(),r.orderItemId(),buyerId);
+        }
+    }
+
+    public boolean reservationsComplete(UUID orderId,int count) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("""
+                select (select count(*) from order_items where order_id=?)=?
+                  and not exists(select 1 from order_items oi where oi.order_id=? and not exists(
+                    select 1 from inventory_reservations r where r.order_item_id=oi.id
+                    and r.variant_id=oi.variant_id and r.shop_id=oi.shop_id and r.quantity=oi.quantity and r.status='RESERVED'))
+                """,Boolean.class,orderId,count,orderId));
+    }
+
+    public boolean paymentBlocksShop(UUID orderId) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("""
+                select exists(select 1 from orders o where o.id=? and o.payment_method<>'COD'
+                  and not exists(select 1 from payment_intents p where p.order_id=o.id and p.status='PAID'))
+                """,Boolean.class,orderId));
+    }
+
+    public void recordPrepaidCancellation(UUID orderId, UUID shopOrderId) {
+        jdbc.update("""
+                insert into vietqr_payment_cases(payment_intent_id,shop_order_id,case_key,reason,amount_minor)
+                select p.id,so.id,'CANCELLED_SHOP_ORDER:'||so.id,'CANCELLED_PAID_ORDER',so.total_minor
+                from payment_intents p join shop_orders so on so.order_id=p.order_id
+                where p.order_id=? and p.method='VIETQR' and p.status='PAID' and so.status='CANCELLED'
+                  and (?::uuid is null or so.id=?) and so.total_minor>0 on conflict(case_key) do nothing
+                """,orderId,shopOrderId,shopOrderId);
+    }
+
     public void cancelOrder(UUID orderId, UUID buyerId, String fromStatus, String reason) {
         releaseOrderVouchers(orderId);
         jdbc.update("""
@@ -343,6 +385,7 @@ public class OrderRepository {
             throw new IllegalStateException("Order state changed while locked");
         }
         insertOrderHistory(orderId, null, fromStatus, "CANCELLED", buyerId, reason);
+        recordPrepaidCancellation(orderId, null);
     }
 
     private void releaseOrderVouchers(UUID orderId) {

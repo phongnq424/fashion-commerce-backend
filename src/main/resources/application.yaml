@@ -96,6 +96,16 @@ auth:
     from: ${GMAIL_FROM:${GMAIL_USERNAME:}}
 
 payments:
+  vietqr:
+    enabled: ${SEPAY_ENABLED:false}
+    environment: ${SEPAY_ENVIRONMENT:SANDBOX}
+    bank-code: ${SEPAY_BANK_CODE:}
+    bank-account: ${SEPAY_BANK_ACCOUNT:}
+    account-name: ${SEPAY_ACCOUNT_NAME:}
+    test-webhook-secret: ${SEPAY_TEST_WEBHOOK_SECRET:}
+    live-webhook-secret: ${SEPAY_LIVE_WEBHOOK_SECRET:}
+    payment-ttl: ${SEPAY_PAYMENT_TTL:10m}
+    expiry-poll-ms: ${VIETQR_EXPIRY_POLL_MS:15000}
   online-reservation-ttl: ${PAYMENT_RESERVATION_TTL:15m}
   momo:
     enabled: ${MOMO_ENABLED:false}

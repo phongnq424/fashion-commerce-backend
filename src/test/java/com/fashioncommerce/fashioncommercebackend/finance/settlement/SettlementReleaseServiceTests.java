@@ -36,6 +36,26 @@ class SettlementReleaseServiceTests {
     }
 
     @Test
+    void testBankPaymentCreditsDemoSellerBalanceExactlyOnceWithoutCodCollection() {
+        Candidate testPayment=new Candidate(shopOrderId,shopId,null,159_000,"GHN_STAGING",true,true,0,UUID.randomUUID(),true);
+        when(settlements.lockEligible(shopOrderId)).thenReturn(Optional.of(testPayment));
+        when(settlements.insertRelease(testPayment,"LEDGER")).thenReturn(true,false);
+        assertThat(service.runOnce().released()).isOne();
+        assertThat(service.runOnce().released()).isZero();
+        verify(finance,times(1)).settleCod(eq(shopId),eq(shopOrderId),isNull(),isNull(),any());
+    }
+
+    @Test
+    void previouslySimulatedQrReleaseIsCreditedToDemoBalanceExactlyOnce() {
+        when(settlements.candidates(anyInt())).thenReturn(List.of());
+        when(settlements.simulatedReleases(anyInt())).thenReturn(List.of(new SimulatedRelease(shopId,shopOrderId,null)));
+        when(settlements.markPosted(shopOrderId)).thenReturn(true,false);
+        assertThat(service.runOnce().creditedSimulated()).isOne();
+        assertThat(service.runOnce().creditedSimulated()).isZero();
+        verify(finance,times(1)).settleCod(eq(shopId),eq(shopOrderId),isNull(),isNull(),any());
+    }
+
+    @Test
     void sandboxReleaseCreditsTheLedgerOnce() {
         when(settlements.lockEligible(shopOrderId)).thenReturn(Optional.of(candidate("GHN_STAGING")));
         when(settlements.insertRelease(any(), eq("LEDGER"))).thenReturn(true);

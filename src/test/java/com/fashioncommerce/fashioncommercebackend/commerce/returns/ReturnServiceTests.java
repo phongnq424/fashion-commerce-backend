@@ -92,6 +92,16 @@ class ReturnServiceTests {
         var order=inOrder(returns);order.verify(returns).transition(eq(state),eq("RECEIVED"),eq(actor),eq("Checked"),any());order.verify(returns).restock(state,actor);
     }
 
+    @Test void receivedQrReturnQueuesPlatformRefundInsteadOfHavingShopRefundCod(){
+        var state=new ReturnState(requestId,order,shopOrder,shop,buyer,"RETURNING",1,"VIETQR",payment,"PAID",null);
+        when(returns.forShopUpdate(shop,requestId)).thenReturn(Optional.of(state));
+        when(returns.detailForShop(shop,requestId)).thenReturn(Optional.of(response("RECEIVED",100_000)));
+        service.receive(actor,shop,requestId,new ReceiveReturnRequest(null,"Checked"));
+        verify(returns).queueVietQrRefund(state,100_000);
+        verify(returns,never()).refund(any(),anyLong(),any(),any(),any(),any());
+        verifyNoInteractions(finance);
+    }
+
     @Test void manualCodRefundRequiresCollectedCodAndExactAmount(){
         ReturnState state=state("RECEIVED","AWAITING_COLLECTION");
         when(returns.forShopUpdate(shop,requestId)).thenReturn(Optional.of(state));

@@ -23,11 +23,10 @@ import java.util.Map;
 import java.util.UUID;
 
 /**
- * Seller settlement, decided only by the system. A COD shop order is released exactly once when:
- * the carrier delivered it, the carrier-collected COD was reconciled by platform finance, the order is
- * COMPLETED (buyer confirmed receipt or the claim window ended), and no return or shipping dispute is open.
- * This demo only ships through sandbox carriers, so a release credits the seller ledger (sale minus platform
- * fee); releases recorded earlier as simulations are credited by the same job.
+ * Seller settlement, decided only by the system after carrier delivery, completion and the claim window.
+ * COD requires reconciliation; prepaid orders require verified PAID funds. Open returns, shipping disputes
+ * and payment review cases block release. This demo credits both COD and SePay Test settlements to the
+ * application ledger so the seller can exercise the complete balance/payout workflow.
  */
 @Service
 public class SettlementReleaseService {

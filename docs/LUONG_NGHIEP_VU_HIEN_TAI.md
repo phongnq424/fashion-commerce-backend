@@ -1,5 +1,7 @@
 # Các hành vi nghiệp vụ và các bước demo Fashion Commerce
 
+**Bổ sung thanh toán QR qua SePay:** các bước cấu hình `.env`, ngân hàng/webhook, đặt đơn QR, hết hạn, hủy/hoàn tiền và giải ngân nằm trong [SEPAY_VIETQR.md](SEPAY_VIETQR.md). Phần bên dưới giữ kịch bản COD; QR phải nhận xác nhận thanh toán trước khi shop xác nhận đơn.
+
 Tài liệu này dùng để **mở app và làm theo từng bước**. Đối chiếu source ngày 18/12/2026, gồm **127 hành vi/kịch bản** được nhóm theo chức năng. Một số kịch bản có nhánh chọn duyệt/từ chối hoặc bật/tắt. Phần chưa có giao diện hoặc còn lỗi được nói rõ; không yêu cầu bấm nút chưa tồn tại.
 
 ## Chuẩn bị trước khi demo

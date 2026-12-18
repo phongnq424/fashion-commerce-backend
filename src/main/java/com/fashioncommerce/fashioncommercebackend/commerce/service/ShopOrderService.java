@@ -51,6 +51,7 @@ public class ShopOrderService {
     public ShopOrderDetailResponse confirm(UUID actor, UUID shopId, UUID shopOrderId,
                                            ConfirmShopOrderRequest request) {
         ShopOrderStateRow order = requiredForUpdate(shopId, shopOrderId);
+        requirePayment(order.orderId());
         if ("PROCESSING".equals(order.status())) return requiredDetail(shopId, shopOrderId);
         requireStatus(order, Set.of("PENDING_CONFIRMATION"), "SHOP_ORDER_NOT_CONFIRMABLE");
         String note = request == null ? null : request.sellerNote();
@@ -65,6 +66,7 @@ public class ShopOrderService {
     @PreAuthorize("@shopAuthorization.hasPermission(authentication, #shopId, 'shop.orders.process')")
     public ShopOrderDetailResponse readyToShip(UUID actor, UUID shopId, UUID shopOrderId) {
         ShopOrderStateRow order = requiredForUpdate(shopId, shopOrderId);
+        requirePayment(order.orderId());
         if ("READY_TO_SHIP".equals(order.status())) return requiredDetail(shopId, shopOrderId);
         requireStatus(order, Set.of("PROCESSING"), "SHOP_ORDER_NOT_READYABLE");
         shopOrders.transition(order, "READY_TO_SHIP", actor, "Order packed and ready to ship");
@@ -87,6 +89,7 @@ public class ShopOrderService {
         orders.releaseInventoryForCancellation(reservations, actor);
         String reason = request.reason().strip();
         shopOrders.transition(order, "CANCELLED", actor, reason);
+        orders.recordPrepaidCancellation(order.orderId(), shopOrderId);
         AggregateResult aggregate = shopOrders.synchronizeOrder(order.orderId(), actor, reason);
         notifyBuyer(order, "SHOP_ORDER_CANCELLED", "Một đơn hàng đã bị hủy",
                 "Shop đã hủy đơn hàng. Lý do: " + reason, aggregate.status());
@@ -95,6 +98,11 @@ public class ShopOrderService {
 
     private ShopOrderStateRow requiredForUpdate(UUID shopId, UUID shopOrderId) {
         return shopOrders.forUpdate(shopId, shopOrderId).orElseThrow(ShopOrderService::notFound);
+    }
+
+    private void requirePayment(UUID orderId) {
+        if (orders.paymentBlocksShop(orderId)) throw new ApiException(HttpStatus.CONFLICT,
+                "ORDER_PAYMENT_REQUIRED", "Wait for verified payment before confirming or preparing this order");
     }
 
     private ShopOrderDetailResponse requiredDetail(UUID shopId, UUID shopOrderId) {

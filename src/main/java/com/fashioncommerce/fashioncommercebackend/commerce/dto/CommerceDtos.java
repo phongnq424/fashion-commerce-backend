@@ -82,7 +82,7 @@ public final class CommerceDtos {
             long grandTotalMinor, List<AppliedVoucherSnapshot> appliedVouchers,
             List<CheckoutIssue> issues, Instant expiresAt) { }
 
-    public enum PaymentMethod { COD, MOMO, ZALOPAY, VNPAY }
+    public enum PaymentMethod { COD, MOMO, ZALOPAY, VNPAY, VIETQR }
 
     public enum PaymentMethodStatus {
         AVAILABLE, NOT_CONFIGURED, NOT_IMPLEMENTED, TEMPORARILY_UNAVAILABLE, AMOUNT_NOT_SUPPORTED
