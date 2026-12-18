@@ -58,6 +58,22 @@ public class ReviewRepository {
         return id;
     }
 
+    /** Thành viên đang hoạt động của shop có quyền trả lời đánh giá (chủ shop và nhân viên). */
+    public List<UUID> reviewRecipients(UUID shopId) {
+        return jdbc.queryForList("""
+                select distinct u.id from users u
+                join shop_members sm on sm.user_id = u.id
+                join shops s on s.id = sm.shop_id
+                join shop_member_roles smr on smr.member_id = sm.id
+                join roles r on r.id = smr.role_id and r.scope = smr.scope
+                join role_permissions rp on rp.role_id = r.id and rp.scope = r.scope
+                join permissions p on p.id = rp.permission_id and p.scope = rp.scope
+                join features f on f.id = p.feature_id and f.scope = p.scope
+                where s.id = ? and u.status = 'ACTIVE' and s.status = 'ACTIVE' and sm.status = 'ACTIVE'
+                  and r.scope = 'SHOP' and r.is_active and f.is_active and p.code = 'shop.reviews.reply'
+                """, UUID.class, shopId);
+    }
+
     public Optional<ReviewState> ownForUpdate(UUID buyerId, UUID reviewId) {
         return jdbc.query("""
                 select id,buyer_id,shop_id,status from product_reviews
