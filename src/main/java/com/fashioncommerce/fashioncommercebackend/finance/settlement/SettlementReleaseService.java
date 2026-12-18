@@ -7,6 +7,7 @@ import com.fashioncommerce.fashioncommercebackend.common.response.SliceResponse;
 import com.fashioncommerce.fashioncommercebackend.finance.FinancePostingService;
 import com.fashioncommerce.fashioncommercebackend.finance.settlement.SettlementRepository.Candidate;
 import com.fashioncommerce.fashioncommercebackend.finance.settlement.SettlementRepository.ReleaseResponse;
+import com.fashioncommerce.fashioncommercebackend.finance.settlement.SettlementRepository.SimulatedRelease;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
@@ -25,11 +26,13 @@ import java.util.UUID;
  * Seller settlement, decided only by the system. A COD shop order is released exactly once when:
  * the carrier delivered it, the carrier-collected COD was reconciled by platform finance, the order is
  * COMPLETED (buyer confirmed receipt or the claim window ended), and no return or shipping dispute is open.
- * All configured providers produce simulated releases only; the payable ledger is never credited.
+ * This demo only ships through sandbox carriers, so a release credits the seller ledger (sale minus platform
+ * fee); releases recorded earlier as simulations are credited by the same job.
  */
 @Service
 public class SettlementReleaseService {
     private static final Logger log = LoggerFactory.getLogger(SettlementReleaseService.class);
+    private static final String LEDGER = "LEDGER";
     private final SettlementRepository settlements;
     private final OrderCompletionService completion;
     private final FinancePostingService finance;
@@ -51,9 +54,9 @@ public class SettlementReleaseService {
     public void scheduledRun() {
         try {
             RunResult result = runOnce();
-            if (result.completedOrders() + result.released() > 0) {
-                log.info("Settlement job: {} orders completed, {} settlements released",
-                        result.completedOrders(), result.released());
+            if (result.completedOrders() + result.released() + result.creditedSimulated() > 0) {
+                log.info("Settlement job: {} orders completed, {} settlements released, {} earlier releases credited",
+                        result.completedOrders(), result.released(), result.creditedSimulated());
             }
         } catch (RuntimeException ex) {
             log.warn("Settlement job failed: {}", ex.getClass().getSimpleName());
@@ -70,24 +73,51 @@ public class SettlementReleaseService {
         int completed = completion.completeExpired();
         int released = 0;
         for (Candidate candidate : settlements.candidates(200)) {
-            if (Boolean.TRUE.equals(transactions.execute(status -> release(candidate.shopOrderId())))) released++;
+            if (inTransaction(candidate.shopOrderId(), () -> release(candidate.shopOrderId()))) released++;
         }
-        return new RunResult(completed, released);
+        int posted = 0;
+        for (SimulatedRelease simulated : settlements.simulatedReleases(200)) {
+            if (inTransaction(simulated.shopOrderId(), () -> postSimulated(simulated))) posted++;
+        }
+        return new RunResult(completed, released, posted);
     }
 
     /** Re-checks every condition under a row lock; the unique release row makes a second release impossible. */
     boolean release(UUID shopOrderId) {
         Candidate locked = settlements.lockEligible(shopOrderId).orElse(null);
         if (locked == null) return false;
-        String ledgerMode = "SANDBOX_SIMULATED";
-        if (!settlements.insertRelease(locked, ledgerMode)) return false;
-        settlements.shopOwner(locked.shopId()).ifPresent(owner -> notifications.create(owner,
-                "SETTLEMENT_RELEASED", locked.sandbox() ? "Đã giải ngân (mô phỏng sandbox)" : "Đã giải ngân đơn hàng",
-                locked.sandbox() ? "Đơn sandbox: chỉ ghi nhận mô phỏng, không cộng vào số dư."
-                        : "Doanh thu đơn hàng đã được cộng vào số dư shop.",
-                Map.of("shopId", locked.shopId().toString(), "shopOrderId", locked.shopOrderId().toString(),
-                        "ledgerMode", ledgerMode)));
+        if (!settlements.insertRelease(locked, LEDGER)) return false;
+        finance.settleCod(locked.shopId(), locked.shopOrderId(), locked.codCollectionId(), null, Instant.now());
+        notifyCredited(locked.shopId(), locked.shopOrderId());
         return true;
+    }
+
+    /**
+     * Credits a release made back when sandbox settlements were simulated only. The guarded flip to LEDGER
+     * makes this happen once; settleCod itself is a no-op for an order the ledger already settled.
+     */
+    boolean postSimulated(SimulatedRelease simulated) {
+        if (!settlements.markPosted(simulated.shopOrderId())) return false;
+        finance.settleCod(simulated.shopId(), simulated.shopOrderId(), simulated.codCollectionId(), null, Instant.now());
+        notifyCredited(simulated.shopId(), simulated.shopOrderId());
+        return true;
+    }
+
+    /** One order failing (e.g. inconsistent data) must not stop every other shop from being paid. */
+    private boolean inTransaction(UUID shopOrderId, java.util.function.BooleanSupplier work) {
+        try {
+            return Boolean.TRUE.equals(transactions.execute(status -> work.getAsBoolean()));
+        } catch (RuntimeException ex) {
+            log.warn("Settlement of shop order {} failed: {}", shopOrderId, ex.getMessage());
+            return false;
+        }
+    }
+
+    private void notifyCredited(UUID shopId, UUID shopOrderId) {
+        settlements.shopOwner(shopId).ifPresent(owner -> notifications.create(owner,
+                "SETTLEMENT_RELEASED", "Đã giải ngân đơn hàng",
+                "Doanh thu đơn hàng (sau phí sàn) đã được cộng vào số dư khả dụng của shop.",
+                Map.of("shopId", shopId.toString(), "shopOrderId", shopOrderId.toString(), "ledgerMode", LEDGER)));
     }
 
     @PreAuthorize("@platformAuthorization.hasPermission(authentication, 'platform.settlement.read') "
@@ -113,5 +143,5 @@ public class SettlementReleaseService {
         return new SliceResponse<>(more ? rows.subList(0, limit) : rows, limit, offset, more);
     }
 
-    public record RunResult(int completedOrders, int released) { }
+    public record RunResult(int completedOrders, int released, int creditedSimulated) { }
 }

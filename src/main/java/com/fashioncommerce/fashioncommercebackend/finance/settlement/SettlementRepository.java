@@ -63,6 +63,23 @@ public class SettlementRepository {
                 candidate.buyerConfirmed() ? "BUYER_CONFIRMED" : "CLAIM_WINDOW_EXPIRED") == 1;
     }
 
+    /** Releases made while sandbox money was only simulated; they still owe the shop a ledger credit. */
+    public List<SimulatedRelease> simulatedReleases(int limit) {
+        return jdbc.query("""
+                select shop_id,shop_order_id,cod_collection_id from seller_settlement_releases
+                where ledger_mode='SANDBOX_SIMULATED' order by released_at,id limit ?
+                """, (rs, row) -> new SimulatedRelease(rs.getObject("shop_id", UUID.class),
+                rs.getObject("shop_order_id", UUID.class), rs.getObject("cod_collection_id", UUID.class)), limit);
+    }
+
+    /** Flips one simulated release to LEDGER; returns false if another run already did (exactly-once guard). */
+    public boolean markPosted(UUID shopOrderId) {
+        return jdbc.update("""
+                update seller_settlement_releases set ledger_mode='LEDGER'
+                where shop_order_id=? and ledger_mode='SANDBOX_SIMULATED'
+                """, shopOrderId) == 1;
+    }
+
     public List<ReleaseResponse> releases(UUID shopId, int limit, int offset) {
         List<Object> args = new ArrayList<>();
         String where = "";
@@ -96,6 +113,8 @@ public class SettlementRepository {
 
     public record Candidate(UUID shopOrderId, UUID shopId, UUID codCollectionId, long collectedMinor,
                             String providerMode, boolean sandbox, boolean buyerConfirmed, long refundedMinor) { }
+
+    public record SimulatedRelease(UUID shopId, UUID shopOrderId, UUID codCollectionId) { }
 
     public record ReleaseResponse(UUID id, UUID shopId, String shopName, UUID shopOrderId, String shopOrderNumber,
                                   UUID codCollectionId, String providerMode, String ledgerMode, long collectedMinor,

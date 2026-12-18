@@ -118,6 +118,70 @@ class SellerOnboardingServiceTests {
         verify(onboardings, never()).rejectReview(any(), any(), any());
     }
 
+    @Test void aNewApplicantCanRegister() {
+        var result = service.eligibility(UUID.randomUUID());
+        assertThat(result.canStart()).isTrue();
+        assertThat(result.reason()).isEqualTo("AVAILABLE");
+    }
+
+    @Test void aMemberOfOtherShopsCanStillStartTheirOwnShop() {
+        UUID user = UUID.randomUUID();
+        when(onboardings.ownedShopForUser(user)).thenReturn(Optional.empty());
+        assertThat(service.eligibility(user).canStart()).isTrue();
+    }
+
+    @Test void anExistingShopBlocksNewRegistrationBeforeAnInsert() {
+        UUID user = UUID.randomUUID();
+        when(onboardings.ownedShopForUser(user)).thenReturn(Optional.of(
+                new SellerOnboardingRepository.OwnedShop(UUID.randomUUID(), "Existing", "ACTIVE")));
+        assertThat(service.eligibility(user).reason()).isEqualTo("SHOP_OWNER_LIMIT_REACHED");
+        assertThatThrownBy(() -> service.start(user, null)).isInstanceOfSatisfying(ApiException.class,
+                ex -> assertThat(ex.getCode()).isEqualTo("SHOP_OWNER_LIMIT_REACHED"));
+        verify(onboardings).lockApplicant(user);
+        verify(onboardings, never()).create(any(), any(), any());
+    }
+
+    @Test void aClosedShopBlocksRegistrationEvenWithoutAnApprovedSellerApplication() {
+        UUID user = UUID.randomUUID();
+        when(onboardings.ownedShopForUser(user)).thenReturn(Optional.of(
+                new SellerOnboardingRepository.OwnedShop(UUID.randomUUID(), "Closed", "CLOSED")));
+        assertThatThrownBy(() -> service.start(user, null)).isInstanceOfSatisfying(ApiException.class,
+                ex -> assertThat(ex.getCode()).isEqualTo("SHOP_CLOSED"));
+        verify(onboardings, never()).create(any(), any(), any());
+    }
+
+    @Test void unfinishedApplicationsAreResumedRatherThanRecreated() {
+        UUID user = UUID.randomUUID();
+        for (String status : new String[]{"DRAFT", "REJECTED", "PENDING_REVIEW"}) {
+            var row = row(user, status);
+            when(onboardings.activeForUser(user)).thenReturn(Optional.of(row));
+            var result = service.eligibility(user);
+            assertThat(result.canStart()).isFalse();
+            assertThat(result.onboardingId()).isEqualTo(row.id());
+            assertThat(result.onboardingStatus()).isEqualTo(status);
+            assertThatThrownBy(() -> service.start(user, null)).isInstanceOfSatisfying(ApiException.class,
+                    ex -> assertThat(ex.getCode()).isEqualTo("SELLER_ONBOARDING_ACTIVE_EXISTS"));
+        }
+        verify(onboardings, never()).create(any(), any(), any());
+    }
+
+    @Test void anApprovedFormerOwnerIsNotInvitedToApplyAgain() {
+        UUID user = UUID.randomUUID();
+        when(sellers.isApprovedApplicant(user)).thenReturn(true);
+        assertThat(service.eligibility(user).reason()).isEqualTo("SELLER_ALREADY_APPROVED");
+        assertThatThrownBy(() -> service.start(user, null)).isInstanceOfSatisfying(ApiException.class,
+                ex -> assertThat(ex.getCode()).isEqualTo("SELLER_ALREADY_APPROVED"));
+    }
+
+    @Test void completedApplicationsRemainVisibleToTheirCurrentOwner() {
+        UUID user = UUID.randomUUID();
+        var completed = row(user, "COMPLETED");
+        var response = mock(OnboardingResponse.class);
+        when(onboardings.currentForUser(user)).thenReturn(Optional.of(completed));
+        when(onboardings.response(completed)).thenReturn(response);
+        assertThat(service.mine(user)).isSameAs(response);
+    }
+
     private OnboardingRow row(UUID userId, String status) {
         UUID shopId = UUID.randomUUID();
         return row(UUID.randomUUID(), userId, shopId, status);

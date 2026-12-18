@@ -36,11 +36,16 @@ public class SellerOnboardingService {
     @Transactional
     @PreAuthorize("@platformAuthorization.hasPermission(authentication, 'seller.apply')")
     public OnboardingResponse start(UUID userId, ShopProfileRequest request) {
-        if (sellers.isApprovedApplicant(userId)) {
-            throw conflict("SELLER_ALREADY_APPROVED", "The user is already an approved seller");
-        }
-        if (onboardings.activeForUser(userId).isPresent()) {
-            throw conflict("SELLER_ONBOARDING_ACTIVE_EXISTS", "An active seller onboarding already exists");
+        // Serialize repeated requests from this account before checking ownership.
+        onboardings.lockApplicant(userId);
+        var eligibility = eligibilityFor(userId);
+        if (!eligibility.canStart()) {
+            throw conflict(eligibility.reason(), switch (eligibility.reason()) {
+                case "SHOP_CLOSED" -> "Your shop is closed. Contact support before registering again";
+                case "SHOP_OWNER_LIMIT_REACHED" -> "An account may own only one shop";
+                case "SELLER_ONBOARDING_ACTIVE_EXISTS" -> "Continue the existing seller onboarding";
+                default -> "The user is already an approved seller";
+            });
         }
         OnboardingRow created = onboardings.create(userId, request, slug(request.name()));
         audit.record(userId, created.shopId(), "SELLER_ONBOARDING_STARTED", "SELLER_ONBOARDING", created.id(),
@@ -50,7 +55,24 @@ public class SellerOnboardingService {
 
     @Transactional(readOnly = true)
     public OnboardingResponse mine(UUID userId) {
-        return onboardings.response(onboardings.activeForUser(userId).orElseThrow(SellerOnboardingService::notFound));
+        return onboardings.response(onboardings.currentForUser(userId).orElseThrow(SellerOnboardingService::notFound));
+    }
+
+    @Transactional(readOnly = true)
+    public RegistrationEligibilityResponse eligibility(UUID userId) {
+        return eligibilityFor(userId);
+    }
+
+    private RegistrationEligibilityResponse eligibilityFor(UUID userId) {
+        var shop = onboardings.ownedShopForUser(userId).orElse(null);
+        var active = onboardings.activeForUser(userId).orElse(null);
+        String reason = shop != null && "CLOSED".equals(shop.status()) ? "SHOP_CLOSED"
+                : active != null ? "SELLER_ONBOARDING_ACTIVE_EXISTS"
+                : shop != null ? "SHOP_OWNER_LIMIT_REACHED"
+                : sellers.isApprovedApplicant(userId) ? "SELLER_ALREADY_APPROVED" : "AVAILABLE";
+        return new RegistrationEligibilityResponse("AVAILABLE".equals(reason), reason,
+                shop == null ? null : shop.id(), shop == null ? null : shop.name(), shop == null ? null : shop.status(),
+                active == null ? null : active.id(), active == null ? null : active.status());
     }
 
     @Transactional(readOnly = true)

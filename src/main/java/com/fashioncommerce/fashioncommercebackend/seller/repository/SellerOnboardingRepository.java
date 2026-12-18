@@ -72,6 +72,29 @@ public class SellerOnboardingRepository {
         return queryRow("where o.applicant_user_id = ? and o.status not in ('COMPLETED','CANCELLED')", userId);
     }
 
+    public void lockApplicant(UUID userId) {
+        jdbc.queryForObject("select id from users where id=? for update", UUID.class, userId);
+    }
+
+    public record OwnedShop(UUID id, String name, String status) { }
+
+    public Optional<OwnedShop> ownedShopForUser(UUID userId) {
+        // Ownership persists after closure and does not depend on current membership.
+        return jdbc.query("select id,name,status from shops where owner_user_id=?",
+                (rs, row) -> new OwnedShop(rs.getObject("id", UUID.class), rs.getString("name"),
+                        rs.getString("status")), userId).stream().findFirst();
+    }
+
+    public Optional<OnboardingRow> currentForUser(UUID userId) {
+        // Preserve the approved result for its current owner. A transferred shop must
+        // not be presented as the former owner's shop when checking registration.
+        return queryRow("""
+                where o.applicant_user_id=? and o.status<>'CANCELLED'
+                  and (o.status<>'COMPLETED' or s.owner_user_id=?)
+                order by case when o.status='COMPLETED' then 1 else 0 end,o.created_at desc limit 1
+                """, userId, userId);
+    }
+
     public List<UUID> idsByTaxStatus(String status, int limitPlusOne, int offset) {
         return jdbc.queryForList("""
                 select o.id from seller_onboardings o join seller_tax_profiles t on t.onboarding_id=o.id
