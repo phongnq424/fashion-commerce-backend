@@ -51,6 +51,30 @@ class ShopFinanceServiceTests {
     }
 
     @Test
+    void adminOverviewCombinesBalancesRecentAndLifetimeFigures() {
+        var account = new FinanceAccountResponse(shopId, "VND", 300_000, 50_000, 1_000_000, 3, Instant.now());
+        var recentOrders = new OrderMetrics(4, 3, 1, 0, 250_000);
+        var lifetimeOrders = new OrderMetrics(20, 15, 3, 2, 240_000);
+        var recentFinance = new FinancialMetrics(750_000, 37_500, 0, 0, 712_500);
+        var lifetimeFinance = new FinancialMetrics(3_600_000, 180_000, 200_000, 10_000, 3_230_000);
+        when(finances.account(shopId)).thenReturn(account);
+        when(finances.orderMetrics(eq(shopId), any(), any())).thenReturn(recentOrders, lifetimeOrders);
+        when(finances.financialMetrics(eq(shopId), any(), any())).thenReturn(recentFinance, lifetimeFinance);
+        when(finances.orderStatuses(eq(shopId), eq(Instant.EPOCH), any()))
+                .thenReturn(List.of(new OrderStatusResponse("COMPLETED", 15)));
+
+        AdminShopOverviewResponse overview = service.adminOverview(shopId);
+
+        assertThat(overview.account()).isSameAs(account);
+        assertThat(overview.recentOrders()).isSameAs(recentOrders);
+        assertThat(overview.recentFinance()).isSameAs(recentFinance);
+        assertThat(overview.lifetimeOrders()).isSameAs(lifetimeOrders);
+        assertThat(overview.lifetimeFinance()).isSameAs(lifetimeFinance);
+        assertThat(overview.recentPeriod().from()).isEqualTo(overview.recentPeriod().to().minusDays(29));
+        verify(finances).financialMetrics(eq(shopId), eq(Instant.EPOCH), any());
+    }
+
+    @Test
     void payoutRequestReplaysAnExistingIdempotentResultWithoutASecondMutation() {
         PayoutResponse existing = payout("REQUESTED", 0, null);
         when(finances.payoutByKey(shopId, "request-1234")).thenReturn(Optional.of(existing));

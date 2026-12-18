@@ -198,6 +198,33 @@ public class ProductService {
 
     @Transactional
     @PreAuthorize("@shopAuthorization.hasPermission(authentication, #shopId, 'shop.product.update')")
+    public ProductResponse updateVariantPrices(UUID actorId, UUID shopId, UUID productId,
+                                               UpdateVariantPricesRequest request) {
+        editable(shopId, productId, request.expectedVersion());
+        Set<UUID> ids = new HashSet<>();
+        for (VariantPriceItem item : request.items()) {
+            if (!ids.add(item.variantId())) throw bad("PRODUCT_VARIANT_DUPLICATED", "Duplicate SKU");
+            requiredVariant(productId, item.variantId());
+            validatePrice(item.priceMinor(), item.compareAtPriceMinor());
+        }
+        for (VariantPriceItem item : request.items()) {
+            products.updateVariantPrice(item.variantId(), new UpdateVariantPriceRequest(
+                    request.expectedVersion(), item.priceMinor(), item.compareAtPriceMinor()));
+        }
+        advanceVersion(productId, request.expectedVersion());
+        audit.record(actorId, shopId, "PRODUCT_VARIANT_PRICES_UPDATED", "PRODUCT", productId,
+                Map.of("variantCount", request.items().size()));
+        return products.response(productId);
+    }
+
+    private static void validatePrice(long priceMinor, Long compareAtPriceMinor) {
+        if (compareAtPriceMinor != null && compareAtPriceMinor < priceMinor) {
+            throw bad("PRODUCT_COMPARE_PRICE_INVALID", "Compare-at price must not be lower than price");
+        }
+    }
+
+    @Transactional
+    @PreAuthorize("@shopAuthorization.hasPermission(authentication, #shopId, 'shop.product.update')")
     public ProductResponse addImage(UUID actorId, UUID shopId, UUID productId, AddImageRequest request) {
         if (request.storageKey().strip().startsWith("cld:")) {
             throw bad("IMAGE_KEY_INVALID", "Managed images must be uploaded as files");
@@ -216,12 +243,36 @@ public class ProductService {
     private ProductResponse attachImage(UUID actorId, UUID shopId, UUID productId, AddImageRequest request) {
         editable(shopId, productId, request.expectedVersion());
         if (products.imageCount(productId) >= 30) throw conflict("PRODUCT_IMAGE_LIMIT", "A product may have at most 30 images");
+        validateImageColor(productId, request.colorValueId());
+        if (request.colorValueId() != null && request.variantId() != null) {
+            throw bad("PRODUCT_IMAGE_SCOPE_INVALID", "Choose a colour or a SKU, not both");
+        }
         if (request.variantId() != null && !products.variantBelongsToProduct(request.variantId(), productId)) {
             throw imageNotFound();
         }
         UUID imageId = products.addImage(productId, request);
         advanceVersion(productId, request.expectedVersion());
         audit.record(actorId, shopId, "PRODUCT_IMAGE_ADDED", "PRODUCT_IMAGE", imageId,
+                Map.of("productId", productId));
+        return products.response(productId);
+    }
+
+    private void validateImageColor(UUID productId, UUID colorValueId) {
+        if (colorValueId != null && !products.colorBelongsToProduct(colorValueId, productId)) {
+            throw bad("PRODUCT_IMAGE_COLOR_INVALID", "Colour must belong to this product");
+        }
+    }
+
+    @Transactional
+    @PreAuthorize("@shopAuthorization.hasPermission(authentication, #shopId, 'shop.product.update')")
+    public ProductResponse updateImageColor(UUID actorId, UUID shopId, UUID productId, UUID imageId,
+                                            UpdateImageColorRequest request) {
+        editable(shopId, productId, request.expectedVersion());
+        requiredImage(productId, imageId);
+        validateImageColor(productId, request.colorValueId());
+        products.updateImageColor(imageId, request.colorValueId());
+        advanceVersion(productId, request.expectedVersion());
+        audit.record(actorId, shopId, "PRODUCT_IMAGE_COLOR_UPDATED", "PRODUCT_IMAGE", imageId,
                 Map.of("productId", productId));
         return products.response(productId);
     }

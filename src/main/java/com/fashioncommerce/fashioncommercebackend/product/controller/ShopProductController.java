@@ -87,6 +87,13 @@ public class ShopProductController {
         return service.updateVariantStatus(CurrentIdentity.userId(identity).orElseThrow(), shopId, productId, variantId, request);
     }
 
+    @PutMapping("/{productId}/variants/prices")
+    public ProductResponse updateVariantPrices(Authentication identity, @PathVariable UUID shopId,
+                                                @PathVariable UUID productId,
+                                                @Valid @RequestBody UpdateVariantPricesRequest request) {
+        return service.updateVariantPrices(CurrentIdentity.userId(identity).orElseThrow(), shopId, productId, request);
+    }
+
     @PostMapping("/{productId}/images")
     @ResponseStatus(HttpStatus.CREATED)
     public ProductResponse addImage(Authentication identity, @PathVariable UUID shopId,
@@ -100,6 +107,14 @@ public class ShopProductController {
                                        @RequestParam long expectedVersion) {
         return service.deleteImage(CurrentIdentity.userId(identity).orElseThrow(), shopId, productId,
                 imageId, expectedVersion);
+    }
+
+    @PatchMapping("/{productId}/images/{imageId}/color")
+    public ProductResponse updateImageColor(Authentication identity, @PathVariable UUID shopId,
+                                            @PathVariable UUID productId, @PathVariable UUID imageId,
+                                            @Valid @RequestBody UpdateImageColorRequest request) {
+        return service.updateImageColor(CurrentIdentity.userId(identity).orElseThrow(), shopId,
+                productId, imageId, request);
     }
 
     @PutMapping("/{productId}/images/order")

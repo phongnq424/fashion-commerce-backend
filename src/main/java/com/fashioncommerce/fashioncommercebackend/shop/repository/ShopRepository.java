@@ -416,12 +416,27 @@ public class ShopRepository {
                     update shops set status = 'ACTIVE', suspended_at = null
                     where id = ? and status = 'SUSPENDED'
                     """, shopId) == 1;
-            case "CLOSE" -> jdbc.update("""
-                    update shops set status = 'CLOSED'
-                    where id = ? and status in ('ACTIVE', 'SUSPENDED')
-                    """, shopId) == 1;
+            case "CLOSE" -> close(shopId);
             default -> false;
         };
+    }
+
+    /**
+     * ACTIVE / SUSPENDED / DRAFT -> CLOSED. A DRAFT shop belongs to an unfinished seller onboarding:
+     * that onboarding is cancelled in the same transaction so it can no longer be submitted or approved
+     * (approval would otherwise mark the seller approved while the shop stays closed).
+     */
+    private boolean close(UUID shopId) {
+        int closed = jdbc.update("""
+                update shops set status = 'CLOSED'
+                where id = ? and status in ('ACTIVE', 'SUSPENDED', 'DRAFT')
+                """, shopId);
+        if (closed != 1) return false;
+        jdbc.update("""
+                update seller_onboardings set status = 'CANCELLED'
+                where shop_id = ? and status in ('DRAFT', 'PENDING_REVIEW', 'REJECTED')
+                """, shopId);
+        return true;
     }
 
     private MemberResponse mapMemberResponse(ResultSet rs, int row) throws SQLException {

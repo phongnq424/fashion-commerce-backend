@@ -62,6 +62,7 @@ class FashionCommerceBackendApplicationTests {
     @Autowired RevokedAccessTokenRepository revokedAccessTokens;
     @Autowired PlatformTransactionManager transactions;
     @Autowired ProductRepository products;
+    @Autowired com.fashioncommerce.fashioncommercebackend.product.service.ProductService productService;
     @Autowired CommerceRepository commerce;
     @Autowired com.fashioncommerce.fashioncommercebackend.commerce.service.OrderService orderService;
     @Autowired com.fashioncommerce.fashioncommercebackend.commerce.repository.OrderRepository orderRepository;
@@ -214,6 +215,42 @@ class FashionCommerceBackendApplicationTests {
         assertThat(shops.canProcessOrder(identity, orderA)).isTrue();
         assertThat(shops.canProcessOrder(identity, orderB)).isFalse();
         assertThat(platform.canReadOrder(identity, order)).isFalse();
+    }
+
+    @Test void colourPhotosAreSharedBySizesAndCartUsesTheSelectedColour() {
+        UserResponse user = newUser();
+        UUID shop = newShop(); joinShop(user.id(), shop);
+        String prefix = "COLOR-" + productIdSuffix();
+        var options = List.of(
+                new OptionRequest(OptionType.SIZE, "Size", 0, List.of(new OptionValueRequest("M", "M", null, 0), new OptionValueRequest("L", "L", null, 1))),
+                new OptionRequest(OptionType.COLOR, "Color", 1, List.of(new OptionValueRequest("RED", "Đỏ", "#ff0000", 0), new OptionValueRequest("BLUE", "Xanh", "#0000ff", 1))));
+        var variants = List.of(
+                new VariantRequest(prefix + "-RM", null, Map.of("SIZE", "M", "COLOR", "RED"), 159000, null, 300, null, null, null, 10, 5),
+                new VariantRequest(prefix + "-RL", null, Map.of("SIZE", "L", "COLOR", "RED"), 159000, null, 300, null, null, null, 10, 5),
+                new VariantRequest(prefix + "-BM", null, Map.of("SIZE", "M", "COLOR", "BLUE"), 159000, null, 300, null, null, null, 10, 5));
+        UUID id = products.create(user.id(), shop, new CreateProductRequest(
+                UUID.fromString("10000000-0000-0000-0000-000000000001"), null, prefix, "Colour shirt", "Colour photos", null, null,
+                Gender.UNISEX, null, null, options, variants, List.of()), "colour-" + productIdSuffix());
+        var product = products.response(id);
+        UUID red = product.options().stream().filter(o -> o.type().equals("COLOR")).findFirst().orElseThrow().values().getFirst().id();
+        UUID blue = product.options().stream().filter(o -> o.type().equals("COLOR")).findFirst().orElseThrow().values().getLast().id();
+        UUID cover = products.addImage(id, new AddImageRequest(0L, "https://example.test/blue.jpg", null, 0, true, null, blue));
+        products.addImage(id, new AddImageRequest(0L, "https://example.test/red.jpg", null, 1, false, null, red));
+        assertThat(products.readyToPublish(id)).isTrue();
+        assertThat(products.publish(id, 0)).isTrue();
+        UUID redM = product.variants().stream().filter(v -> v.sellerSku().endsWith("-RM")).findFirst().orElseThrow().id();
+        UUID redL = product.variants().stream().filter(v -> v.sellerSku().endsWith("-RL")).findFirst().orElseThrow().id();
+        products.updateVariantStatus(redM, VariantStatus.INACTIVE);
+        assertThat(products.publicProduct(id).orElseThrow().images()).anyMatch(image -> red.equals(image.colorValueId()));
+        var cart = commerce.ensureCart(user.id()); commerce.insertCartItem(cart.id(), redL, 1);
+        assertThat(commerce.cartItems(cart.id()).getFirst().imageKey()).isEqualTo("https://example.test/red.jpg");
+        var changed = as(user, () -> productService.updateImageColor(user.id(), shop, id, cover, new UpdateImageColorRequest(1L, red)));
+        assertThat(changed.images()).anyMatch(image -> image.id().equals(cover) && image.primary() && red.equals(image.colorValueId()));
+        assertThat(changed.version()).isEqualTo(2);
+        var prices = as(user, () -> productService.updateVariantPrices(user.id(), shop, id,
+                new UpdateVariantPricesRequest(2L, List.of(new VariantPriceItem(redM, 175000, null), new VariantPriceItem(redL, 180000, 200000L)))));
+        assertThat(prices.version()).isEqualTo(3);
+        assertThat(prices.variants()).anyMatch(v -> v.id().equals(redL) && v.priceMinor() == 180000);
     }
 
     @Test void productVersionAndPublicCursorQueryUsePostgresSchema() {
@@ -479,6 +516,10 @@ class FashionCommerceBackendApplicationTests {
                 new com.fashioncommerce.fashioncommercebackend.finance.settlement.SettlementReleaseService.RunResult(0, 0));
 
         jdbc.update("update shipments set delivered_at=now()-interval '8 days' where id=?", shipmentId);
+        // Changing historical delivery timestamps or current shop settings must not change the stored deadline.
+        jdbc.update("update shop_settings set return_window_days=0 where shop_id=?", flow.shopId());
+        assertThat(settlementReleases.runOnce().completedOrders()).isZero();
+        jdbc.update("update shop_orders set claim_deadline_at=now()-interval '1 day' where id=?", flow.shopOrderId());
         UUID returnId = UUID.randomUUID();
         jdbc.update("""
                 insert into return_requests(id,order_id,shop_order_id,buyer_id,reason_code,status)

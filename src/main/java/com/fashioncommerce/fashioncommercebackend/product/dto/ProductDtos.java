@@ -191,6 +191,14 @@ public final class ProductDtos {
             @PositiveOrZero Long compareAtPriceMinor) { }
 
     public enum VariantStatus { ACTIVE, INACTIVE }
+    public record VariantPriceItem(
+            @NotNull UUID variantId,
+            @PositiveOrZero @Max(1_000_000_000_000L) long priceMinor,
+            @PositiveOrZero Long compareAtPriceMinor) { }
+    public record UpdateVariantPricesRequest(
+            @NotNull @PositiveOrZero Long expectedVersion,
+            @NotEmpty @Size(max = 500) List<@Valid VariantPriceItem> items) { }
+
     public record UpdateVariantStatusRequest(
             @NotNull @PositiveOrZero Long expectedVersion,
             @NotNull VariantStatus status) { }
@@ -201,7 +209,17 @@ public final class ProductDtos {
             @Size(max = 250) String altText,
             @Min(0) int sortOrder,
             boolean primary,
-            UUID variantId) { }
+            UUID variantId,
+            UUID colorValueId) {
+        public AddImageRequest(Long expectedVersion, String storageKey, String altText,
+                               int sortOrder, boolean primary, UUID variantId) {
+            this(expectedVersion, storageKey, altText, sortOrder, primary, variantId, null);
+        }
+    }
+
+    public record UpdateImageColorRequest(
+            @NotNull @PositiveOrZero Long expectedVersion,
+            UUID colorValueId) { }
 
     public record ImageOrderItem(@NotNull UUID imageId, @Min(0) int sortOrder) { }
     public record ReorderImagesRequest(
@@ -222,7 +240,7 @@ public final class ProductDtos {
                                   Integer lengthMm, Integer widthMm, Integer heightMm, String status,
                                   int quantityOnHand, int quantityReserved, int availableQuantity, int reorderPoint) { }
     public record ImageResponse(UUID id, UUID variantId, String storageKey, String url, String altText,
-                                int sortOrder, boolean primary) { }
+                                int sortOrder, boolean primary, UUID colorValueId) { }
 
     public record ProductResponse(
             UUID id, UUID shopId, String shopName, String shopSlug,

@@ -64,4 +64,10 @@ public final class FinanceDtos {
                                      long quantityReturned, long grossItemRevenueMinor,
                                      long refundedMinor, long netItemRevenueMinor) { }
     public record OrderStatusResponse(String status, long count) { }
+    /** Platform finance view of one shop: balances, last 30 days and all-time figures, order counts by status. */
+    public record AdminShopOverviewResponse(UUID shopId, String currency, FinanceAccountResponse account,
+                                            ReportPeriod recentPeriod, OrderMetrics recentOrders,
+                                            FinancialMetrics recentFinance, OrderMetrics lifetimeOrders,
+                                            FinancialMetrics lifetimeFinance,
+                                            List<OrderStatusResponse> orderStatuses) { }
 }

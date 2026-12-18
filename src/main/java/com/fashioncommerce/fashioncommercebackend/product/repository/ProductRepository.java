@@ -476,6 +476,23 @@ public class ProductRepository {
                 "select count(*) from product_images where product_id=?", Integer.class, productId));
     }
 
+    public boolean colorBelongsToProduct(UUID colorValueId, UUID productId) {
+        return exists("""
+                select exists(select 1 from product_option_values v
+                join product_options o on o.id=v.option_id
+                where v.id=? and v.product_id=? and o.option_type='COLOR')
+                """, colorValueId, productId);
+    }
+
+    public void updateImageColor(UUID imageId, UUID colorValueId) {
+        // A legacy SKU-primary is not automatically a product cover.
+        jdbc.update("""
+                update product_images set color_value_id=?,
+                    is_primary=case when variant_id is not null then false else is_primary end,
+                    variant_id=null where id=?
+                """, colorValueId, imageId);
+    }
+
     public Optional<ImageRow> imageForUpdate(UUID productId, UUID imageId) {
         return jdbc.query("""
                 select id,product_id,variant_id,is_primary from product_images
@@ -489,10 +506,10 @@ public class ProductRepository {
         UUID id = UUID.randomUUID();
         if (request.primary()) clearPrimary(productId, request.variantId());
         jdbc.update("""
-                insert into product_images (id,product_id,variant_id,storage_key,alt_text,sort_order,is_primary)
-                values (?,?,?,?,?,?,?)
+                insert into product_images (id,product_id,variant_id,storage_key,alt_text,sort_order,is_primary,color_value_id)
+                values (?,?,?,?,?,?,?,?)
                 """, id, productId, request.variantId(), clean(request.storageKey()), nullable(request.altText()),
-                request.sortOrder(), request.primary());
+                request.sortOrder(), request.primary(), request.colorValueId());
         return id;
     }
 
@@ -671,13 +688,14 @@ public class ProductRepository {
 
     private List<ImageResponse> images(UUID productId) {
         return jdbc.query("""
-                select id,variant_id,storage_key,alt_text,sort_order,is_primary from product_images
+                select id,variant_id,storage_key,alt_text,sort_order,is_primary,color_value_id from product_images
                 where product_id=? order by sort_order,created_at
                 """, (rs, row) -> {
             String storageKey = rs.getString("storage_key");
             return new ImageResponse(rs.getObject("id", UUID.class),
                     rs.getObject("variant_id", UUID.class), storageKey, assetUrls.publicUrl(storageKey),
-                    rs.getString("alt_text"), rs.getInt("sort_order"), rs.getBoolean("is_primary"));
+                    rs.getString("alt_text"), rs.getInt("sort_order"), rs.getBoolean("is_primary"),
+                    rs.getObject("color_value_id", UUID.class));
         }, productId);
     }
 

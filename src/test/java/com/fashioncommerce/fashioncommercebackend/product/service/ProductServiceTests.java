@@ -267,6 +267,62 @@ class ProductServiceTests {
         assertThat(filter.getValue().onSale()).isTrue();
     }
 
+    @Test
+    void rejectsImageColourOutsideTheProductBeforeWriting() {
+        ProductRow product = row(UUID.randomUUID(), "DRAFT");
+        when(products.rowForUpdate(product.id())).thenReturn(Optional.of(product));
+        UUID otherColor = UUID.randomUUID();
+        AddImageRequest request = new AddImageRequest(product.version(), "products/photo.jpg", null, 0, true, null, otherColor);
+        assertThatThrownBy(() -> service.addImage(UUID.randomUUID(), product.shopId(), product.id(), request))
+                .isInstanceOfSatisfying(ApiException.class, ex -> assertThat(ex.getCode()).isEqualTo("PRODUCT_IMAGE_COLOR_INVALID"));
+        verify(products, never()).addImage(any(), any());
+    }
+
+    @Test
+    void imageColourCanBeChangedWithoutLosingTheProductCover() {
+        ProductRow product = row(UUID.randomUUID(), "ACTIVE");
+        UUID image = UUID.randomUUID(), color = UUID.randomUUID();
+        when(products.rowForUpdate(product.id())).thenReturn(Optional.of(product));
+        when(products.imageForUpdate(product.id(), image)).thenReturn(Optional.of(new ImageRow(image, product.id(), null, true)));
+        when(products.colorBelongsToProduct(color, product.id())).thenReturn(true);
+        when(products.bumpVersion(product.id(), product.version())).thenReturn(true);
+        service.updateImageColor(UUID.randomUUID(), product.shopId(), product.id(), image,
+                new UpdateImageColorRequest(product.version(), color));
+        verify(products).updateImageColor(image, color);
+        verify(products).bumpVersion(product.id(), product.version());
+        verify(products, never()).setPrimaryImage(any(), any());
+    }
+
+    @Test
+    void bulkPriceValidationRejectsTheWholeBatchBeforeWritingAnyPrice() {
+        ProductRow product = row(UUID.randomUUID(), "ACTIVE");
+        UUID first = UUID.randomUUID(), second = UUID.randomUUID();
+        when(products.rowForUpdate(product.id())).thenReturn(Optional.of(product));
+        for (UUID id : List.of(first, second)) when(products.variantForUpdate(product.id(), id))
+                .thenReturn(Optional.of(new VariantRow(id, product.id(), product.shopId(), id.toString(), "ACTIVE", 100000, null, 0)));
+        var request = new UpdateVariantPricesRequest(product.version(), List.of(
+                new VariantPriceItem(first, 150000, null), new VariantPriceItem(second, 200000, 190000L)));
+        assertThatThrownBy(() -> service.updateVariantPrices(UUID.randomUUID(), product.shopId(), product.id(), request))
+                .isInstanceOfSatisfying(ApiException.class, ex -> assertThat(ex.getCode()).isEqualTo("PRODUCT_COMPARE_PRICE_INVALID"));
+        verify(products, never()).updateVariantPrice(any(), any());
+        verify(products, never()).bumpVersion(any(), anyLong());
+    }
+
+    @Test
+    void bulkPricesAdvanceTheProductVersionOnlyOnce() {
+        ProductRow product = row(UUID.randomUUID(), "ACTIVE");
+        UUID first = UUID.randomUUID(), second = UUID.randomUUID();
+        when(products.rowForUpdate(product.id())).thenReturn(Optional.of(product));
+        for (UUID id : List.of(first, second)) when(products.variantForUpdate(product.id(), id))
+                .thenReturn(Optional.of(new VariantRow(id, product.id(), product.shopId(), id.toString(), "ACTIVE", 100000, null, 0)));
+        when(products.bumpVersion(product.id(), product.version())).thenReturn(true);
+        service.updateVariantPrices(UUID.randomUUID(), product.shopId(), product.id(),
+                new UpdateVariantPricesRequest(product.version(), List.of(
+                        new VariantPriceItem(first, 150000, null), new VariantPriceItem(second, 200000, 250000L))));
+        verify(products, times(2)).updateVariantPrice(any(), any());
+        verify(products, times(1)).bumpVersion(product.id(), product.version());
+    }
+
     private CreateProductRequest request(UUID categoryId, List<VariantRequest> variants) {
         OptionRequest sizes = new OptionRequest(OptionType.SIZE, "Kích thước", 0, List.of(
                 new OptionValueRequest("M", "M", null, 0),

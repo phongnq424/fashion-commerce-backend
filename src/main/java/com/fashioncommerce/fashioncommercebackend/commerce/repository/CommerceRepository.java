@@ -51,8 +51,12 @@ public class CommerceRepository {
                            join product_option_values pov on pov.id=x.value_id
                            where x.variant_id=v.id),'{}') options_json,
                        (select pi.storage_key from product_images pi
-                           where pi.product_id=p.id and (pi.variant_id=v.id or pi.variant_id is null)
-                           order by (pi.variant_id=v.id) desc nulls last,pi.is_primary desc,pi.sort_order,pi.created_at limit 1) image_key
+                           where pi.product_id=p.id and (pi.variant_id=v.id or
+                               (pi.variant_id is null and (pi.color_value_id is null or exists(
+                                   select 1 from variant_option_values cv
+                                   where cv.variant_id=v.id and cv.value_id=pi.color_value_id))))
+                           order by (pi.variant_id=v.id) desc nulls last,
+                               (pi.color_value_id is not null) desc,pi.is_primary desc,pi.sort_order,pi.created_at limit 1) image_key
                 from cart_items ci
                 join product_variants v on v.id=ci.variant_id
                 join products p on p.id=v.product_id

@@ -230,6 +230,21 @@ public class ShopFinanceService {
         return finances.settings(shopId).orElseThrow();
     }
 
+    // account() initializes missing finance rows, so this transaction must permit writes.
+    @Transactional
+    @PreAuthorize("@platformAuthorization.hasPermission(authentication, 'platform.finance.manage')")
+    public AdminShopOverviewResponse adminOverview(UUID shopId) {
+        requireShop(shopId);
+        PeriodRange recent = range(null, null);
+        Instant since = Instant.EPOCH, until = recent.toExclusive();
+        return new AdminShopOverviewResponse(shopId, "VND", finances.account(shopId), recent.period(),
+                finances.orderMetrics(shopId, recent.from(), until),
+                finances.financialMetrics(shopId, recent.from(), until),
+                finances.orderMetrics(shopId, since, until),
+                finances.financialMetrics(shopId, since, until),
+                finances.orderStatuses(shopId, since, until));
+    }
+
     private void payoutAuditAndNotify(UUID actor, PayoutState state, String target, String note) {
         audit.record(actor, state.shopId(), "SHOP_PAYOUT_" + target, "SHOP_PAYOUT", state.id(),
                 Map.of("amountMinor", state.amount(), "status", target));

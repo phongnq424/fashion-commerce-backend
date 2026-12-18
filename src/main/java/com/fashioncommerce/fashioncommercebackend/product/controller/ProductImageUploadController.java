@@ -26,8 +26,9 @@ public class ProductImageUploadController {
                                   @RequestParam long expectedVersion, @RequestParam(defaultValue = "") String altText,
                                   @RequestParam(defaultValue = "0") int sortOrder,
                                   @RequestParam(defaultValue = "false") boolean primary,
+                                  @RequestParam(required = false) UUID colorValueId,
                                   @RequestPart("file") MultipartFile file) {
         return uploads.upload(CurrentIdentity.userId(identity).orElseThrow(), shopId, productId,
-                expectedVersion, altText, sortOrder, primary, file);
+                expectedVersion, altText, sortOrder, primary, colorValueId, file);
     }
 }

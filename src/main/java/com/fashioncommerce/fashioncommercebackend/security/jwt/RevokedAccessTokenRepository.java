@@ -4,6 +4,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
 import java.time.Instant;
+import java.sql.Timestamp;
 import java.util.UUID;
 
 @Repository
@@ -37,11 +38,11 @@ public class RevokedAccessTokenRepository {
     }
 
     public void revoke(UUID tokenId, UUID userId, Instant expiresAt, Instant revokedAt) {
-        jdbc.update("delete from revoked_access_tokens where expires_at <= ?", revokedAt);
+        jdbc.update("delete from revoked_access_tokens where expires_at <= ?", Timestamp.from(revokedAt));
         jdbc.update("""
                 insert into revoked_access_tokens (token_id, user_id, expires_at, revoked_at)
                 values (?, ?, ?, ?)
                 on conflict (token_id) do nothing
-                """, tokenId, userId, expiresAt, revokedAt);
+                """, tokenId, userId, Timestamp.from(expiresAt), Timestamp.from(revokedAt));
     }
 }
