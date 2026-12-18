@@ -64,7 +64,9 @@ public class CommerceRepository {
                 join inventory_balances b on b.variant_id=v.id and b.shop_id=v.shop_id
                 left join shop_settings ss on ss.shop_id=s.id
                 where ci.cart_id=?
-                order by s.name,p.name,v.seller_sku
+                -- Mới thêm vào giỏ nằm trên. Service gom theo shop giữ thứ tự xuất hiện (LinkedHashMap),
+                -- nên shop có sản phẩm thêm gần nhất cũng nằm trên.
+                order by ci.created_at desc,ci.id
                 """, this::mapItem, cartId);
     }
 
