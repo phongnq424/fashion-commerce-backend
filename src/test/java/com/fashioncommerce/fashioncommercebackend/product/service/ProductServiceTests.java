@@ -10,6 +10,7 @@ import com.fashioncommerce.fashioncommercebackend.product.repository.ProductRepo
 import com.fashioncommerce.fashioncommercebackend.product.repository.ProductRepository.ImageRow;
 import com.fashioncommerce.fashioncommercebackend.product.repository.ProductRepository.InventoryRow;
 import com.fashioncommerce.fashioncommercebackend.product.repository.ProductRepository.OptionSelection;
+import com.fashioncommerce.fashioncommercebackend.product.repository.ProductRepository.OptionValueRow;
 import com.fashioncommerce.fashioncommercebackend.product.repository.ProductRepository.ProductRow;
 import com.fashioncommerce.fashioncommercebackend.product.repository.ProductRepository.VariantRow;
 import org.junit.jupiter.api.BeforeEach;
@@ -178,6 +179,96 @@ class ProductServiceTests {
                 .isInstanceOfSatisfying(ApiException.class,
                         ex -> assertThat(ex.getCode()).isEqualTo("PRODUCT_VARIANT_OPTIONS_INVALID"));
         verify(products, never()).createVariant(any(), any(), any(), any(), anyMap());
+    }
+
+    @Test
+    void optionCodeIsGeneratedFromVietnameseLabel() {
+        assertThat(ProductService.optionCode(null, "Xanh dương")).isEqualTo("XANH_DUONG");
+        assertThat(ProductService.optionCode(null, "Đen")).isEqualTo("DEN");
+        assertThat(ProductService.optionCode("vang-2", "Vàng")).isEqualTo("VANG-2");
+    }
+
+    @Test
+    void addOptionValueRejectsDuplicatedLabel() {
+        ProductRow product = row(UUID.randomUUID(), "ACTIVE");
+        UUID optionId = UUID.randomUUID();
+        when(products.rowForUpdate(product.id())).thenReturn(Optional.of(product));
+        when(products.optionId(product.id(), "COLOR")).thenReturn(Optional.of(optionId));
+        when(products.optionValues(optionId)).thenReturn(List.of(new OptionValueRow(UUID.randomUUID(), "DEN", "Đen")));
+
+        assertThatThrownBy(() -> service.addOptionValue(UUID.randomUUID(), product.shopId(), product.id(), "COLOR",
+                new AddOptionValueRequest(product.version(), null, " đen ", null, null)))
+                .isInstanceOfSatisfying(ApiException.class,
+                        ex -> assertThat(ex.getCode()).isEqualTo("PRODUCT_OPTION_VALUE_DUPLICATED"));
+        verify(products, never()).insertOptionValue(any(), any(), any(), any(), any(), anyInt());
+    }
+
+    @Test
+    void addOptionValueStoresGeneratedCodeAndBumpsVersion() {
+        ProductRow product = row(UUID.randomUUID(), "ACTIVE");
+        UUID optionId = UUID.randomUUID();
+        when(products.rowForUpdate(product.id())).thenReturn(Optional.of(product));
+        when(products.optionId(product.id(), "COLOR")).thenReturn(Optional.of(optionId));
+        when(products.optionValues(optionId)).thenReturn(List.of(new OptionValueRow(UUID.randomUUID(), "DEN", "Đen")));
+        when(products.bumpVersion(product.id(), product.version())).thenReturn(true);
+
+        service.addOptionValue(UUID.randomUUID(), product.shopId(), product.id(), "COLOR",
+                new AddOptionValueRequest(product.version(), null, "Vàng", "#F5C518", null));
+
+        verify(products).insertOptionValue(optionId, product.id(), "VANG", "Vàng", "#F5C518", 1);
+    }
+
+    @Test
+    void renamingOptionValueRegeneratesItsCode() {
+        ProductRow product = row(UUID.randomUUID(), "ACTIVE");
+        UUID optionId = UUID.randomUUID();
+        UUID valueId = UUID.randomUUID();
+        when(products.rowForUpdate(product.id())).thenReturn(Optional.of(product));
+        when(products.optionId(product.id(), "COLOR")).thenReturn(Optional.of(optionId));
+        when(products.optionValues(optionId)).thenReturn(List.of(new OptionValueRow(valueId, "DEN", "Đen")));
+        when(products.bumpVersion(product.id(), product.version())).thenReturn(true);
+
+        service.updateOptionValue(UUID.randomUUID(), product.shopId(), product.id(), "COLOR", valueId,
+                new UpdateOptionValueRequest(product.version(), null, "Vàng", null, null));
+
+        verify(products).updateOptionValue(valueId, "VANG", "Vàng", null, null);
+    }
+
+    @Test
+    void optionValueUsedBySkuCannotBeDeleted() {
+        ProductRow product = row(UUID.randomUUID(), "ACTIVE");
+        UUID optionId = UUID.randomUUID();
+        UUID valueId = UUID.randomUUID();
+        when(products.rowForUpdate(product.id())).thenReturn(Optional.of(product));
+        when(products.optionId(product.id(), "COLOR")).thenReturn(Optional.of(optionId));
+        when(products.optionValues(optionId)).thenReturn(List.of(new OptionValueRow(valueId, "DEN", "Đen"),
+                new OptionValueRow(UUID.randomUUID(), "VANG", "Vàng")));
+        when(products.variantsUsingValue(valueId)).thenReturn(2);
+
+        assertThatThrownBy(() -> service.deleteOptionValue(UUID.randomUUID(), product.shopId(), product.id(),
+                "COLOR", valueId, product.version()))
+                .isInstanceOfSatisfying(ApiException.class,
+                        ex -> assertThat(ex.getCode()).isEqualTo("PRODUCT_OPTION_VALUE_IN_USE"));
+        verify(products, never()).deleteOptionValue(any());
+    }
+
+    @Test
+    void orderedSkuCannotChangeItsOptions() {
+        ProductRow product = row(UUID.randomUUID(), "ACTIVE");
+        UUID variantId = UUID.randomUUID();
+        when(products.rowForUpdate(product.id())).thenReturn(Optional.of(product));
+        when(products.variantForUpdate(product.id(), variantId)).thenReturn(Optional.of(new VariantRow(variantId,
+                product.id(), product.shopId(), "AO-S-DEN", "ACTIVE", 199_000, null, 0)));
+        when(products.optionSelections(product.id())).thenReturn(Map.of(
+                "SIZE=S", new OptionSelection(UUID.randomUUID(), UUID.randomUUID()),
+                "COLOR=VANG", new OptionSelection(UUID.randomUUID(), UUID.randomUUID())));
+        when(products.variantHasOrders(variantId)).thenReturn(true);
+
+        assertThatThrownBy(() -> service.updateVariantOptions(UUID.randomUUID(), product.shopId(), product.id(),
+                variantId, new UpdateVariantOptionsRequest(product.version(), Map.of("SIZE", "S", "COLOR", "VANG"))))
+                .isInstanceOfSatisfying(ApiException.class,
+                        ex -> assertThat(ex.getCode()).isEqualTo("PRODUCT_VARIANT_HAS_ORDERS"));
+        verify(products, never()).replaceVariantOptions(any(), any(), anyMap());
     }
 
     @Test

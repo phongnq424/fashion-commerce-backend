@@ -13,6 +13,7 @@ import com.fashioncommerce.fashioncommercebackend.product.repository.ProductRepo
 import com.fashioncommerce.fashioncommercebackend.product.repository.ProductRepository.CatalogFilter;
 import com.fashioncommerce.fashioncommercebackend.product.repository.ProductRepository.ImageRow;
 import com.fashioncommerce.fashioncommercebackend.product.repository.ProductRepository.OptionSelection;
+import com.fashioncommerce.fashioncommercebackend.product.repository.ProductRepository.OptionValueRow;
 import com.fashioncommerce.fashioncommercebackend.product.repository.ProductRepository.ProductRow;
 import com.fashioncommerce.fashioncommercebackend.product.repository.ProductRepository.VariantRow;
 import org.springframework.http.HttpStatus;
@@ -160,6 +161,95 @@ public class ProductService {
         products.updateVariant(variantId, request);
         advanceVersion(productId, request.expectedVersion());
         audit.record(actorId, shopId, "PRODUCT_VARIANT_UPDATED", "PRODUCT_VARIANT", variantId, Map.of());
+        return products.response(productId);
+    }
+
+    // =====================================================================
+    // SIZE / MÀU SAU KHI TẠO SẢN PHẨM
+    //  - Thêm giá trị vào trục đã có (SIZE/COLOR). Không thêm trục mới vì SKU cũ sẽ thiếu lựa chọn.
+    //  - Sửa tên/mã: áp dụng cho mọi SKU dùng giá trị đó; đơn cũ giữ bản chụp options_snapshot.
+    //  - Xoá: chỉ khi không SKU nào dùng và trục còn ít nhất 1 giá trị khác.
+    //  - Đổi size/màu của 1 SKU: chỉ khi SKU chưa từng nằm trong đơn và không có hàng đang giữ.
+    // =====================================================================
+
+    @Transactional
+    @PreAuthorize("@shopAuthorization.hasPermission(authentication, #shopId, 'shop.product.update')")
+    public ProductResponse addOptionValue(UUID actorId, UUID shopId, UUID productId, String optionType,
+                                          AddOptionValueRequest request) {
+        editable(shopId, productId, request.expectedVersion());
+        UUID optionId = requiredOption(productId, optionType);
+        List<OptionValueRow> values = products.optionValues(optionId);
+        if (values.size() >= 100) throw conflict("PRODUCT_OPTION_VALUE_LIMIT", "An option may have at most 100 values");
+        String code = optionCode(request.code(), request.label());
+        requireUniqueValue(values, null, code, request.label());
+        products.insertOptionValue(optionId, productId, code, request.label(), colorHex(optionType, request.hexColor()),
+                request.sortOrder() == null ? values.size() : request.sortOrder());
+        advanceVersion(productId, request.expectedVersion());
+        audit.record(actorId, shopId, "PRODUCT_OPTION_VALUE_ADDED", "PRODUCT", productId,
+                Map.of("option", normalize(optionType), "code", code));
+        return products.response(productId);
+    }
+
+    @Transactional
+    @PreAuthorize("@shopAuthorization.hasPermission(authentication, #shopId, 'shop.product.update')")
+    public ProductResponse updateOptionValue(UUID actorId, UUID shopId, UUID productId, String optionType,
+                                             UUID valueId, UpdateOptionValueRequest request) {
+        editable(shopId, productId, request.expectedVersion());
+        UUID optionId = requiredOption(productId, optionType);
+        List<OptionValueRow> values = products.optionValues(optionId);
+        OptionValueRow current = values.stream().filter(value -> value.id().equals(valueId)).findFirst()
+                .orElseThrow(ProductService::optionValueNotFound);
+        // Đổi tên mà không gửi code -> sinh code mới theo tên (giỏ hàng/đơn mới hiển thị code này).
+        String code = request.code() != null ? normalize(request.code())
+                : current.label().strip().equalsIgnoreCase(request.label().strip()) ? current.code()
+                : optionCode(null, request.label());
+        requireUniqueValue(values, valueId, code, request.label());
+        products.updateOptionValue(valueId, code, request.label(), colorHex(optionType, request.hexColor()),
+                request.sortOrder());
+        advanceVersion(productId, request.expectedVersion());
+        audit.record(actorId, shopId, "PRODUCT_OPTION_VALUE_UPDATED", "PRODUCT", productId,
+                Map.of("option", normalize(optionType), "from", current.code(), "to", code));
+        return products.response(productId);
+    }
+
+    @Transactional
+    @PreAuthorize("@shopAuthorization.hasPermission(authentication, #shopId, 'shop.product.update')")
+    public ProductResponse deleteOptionValue(UUID actorId, UUID shopId, UUID productId, String optionType,
+                                             UUID valueId, long expectedVersion) {
+        editable(shopId, productId, expectedVersion);
+        UUID optionId = requiredOption(productId, optionType);
+        List<OptionValueRow> values = products.optionValues(optionId);
+        OptionValueRow current = values.stream().filter(value -> value.id().equals(valueId)).findFirst()
+                .orElseThrow(ProductService::optionValueNotFound);
+        if (values.size() <= 1) throw conflict("PRODUCT_OPTION_VALUE_LAST", "An option needs at least one value");
+        if (products.variantsUsingValue(valueId) > 0) {
+            throw conflict("PRODUCT_OPTION_VALUE_IN_USE", "Move or change the SKUs using this value first");
+        }
+        products.deleteOptionValue(valueId);
+        advanceVersion(productId, expectedVersion);
+        audit.record(actorId, shopId, "PRODUCT_OPTION_VALUE_DELETED", "PRODUCT", productId,
+                Map.of("option", normalize(optionType), "code", current.code()));
+        return products.response(productId);
+    }
+
+    @Transactional
+    @PreAuthorize("@shopAuthorization.hasPermission(authentication, #shopId, 'shop.product.update')")
+    public ProductResponse updateVariantOptions(UUID actorId, UUID shopId, UUID productId, UUID variantId,
+                                                UpdateVariantOptionsRequest request) {
+        editable(shopId, productId, request.expectedVersion());
+        VariantRow variant = requiredVariant(productId, variantId);
+        Map<String, OptionSelection> selections = selectedOptions(productId, request.selections());
+        if (products.signatureTaken(productId, ProductRepository.signature(request.selections()), variantId)) {
+            throw conflict("PRODUCT_VARIANT_COMBINATION_EXISTS", "Another SKU already uses this option combination");
+        }
+        // SKU đã bán: đổi phân loại sẽ làm hàng hoàn/đổi trả nhập nhầm kho -> tạo SKU mới thay vì sửa.
+        if (variant.reserved() > 0 || products.variantHasOrders(variantId)) {
+            throw conflict("PRODUCT_VARIANT_HAS_ORDERS", "A SKU that has been ordered cannot change its options");
+        }
+        products.replaceVariantOptions(variantId, productId, selections);
+        advanceVersion(productId, request.expectedVersion());
+        audit.record(actorId, shopId, "PRODUCT_VARIANT_OPTIONS_UPDATED", "PRODUCT_VARIANT", variantId,
+                Map.of("productId", productId));
         return products.response(productId);
     }
 
@@ -473,6 +563,38 @@ public class ProductService {
             selected.put(type, value);
         });
         return selected;
+    }
+
+    private UUID requiredOption(UUID productId, String optionType) {
+        return products.optionId(productId, optionType).orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND,
+                "PRODUCT_OPTION_NOT_FOUND", "This product has no such option"));
+    }
+
+    private static void requireUniqueValue(List<OptionValueRow> values, UUID exceptId, String code, String label) {
+        for (OptionValueRow value : values) {
+            if (value.id().equals(exceptId)) continue;
+            if (value.code().equalsIgnoreCase(code) || value.label().strip().equalsIgnoreCase(label.strip())) {
+                throw conflict("PRODUCT_OPTION_VALUE_DUPLICATED", "This option already has that value");
+            }
+        }
+    }
+
+    /** Mã giá trị: dùng code gửi lên, nếu không thì bỏ dấu tên ("Xanh dương" -> "XANH_DUONG"). */
+    static String optionCode(String code, String label) {
+        if (code != null && !code.isBlank()) return normalize(code);
+        String base = Normalizer.normalize(label.strip(), Normalizer.Form.NFD).replaceAll("\\p{M}+", "")
+                .replace('đ', 'd').replace('Đ', 'D').toUpperCase(Locale.ROOT)
+                .replaceAll("[^A-Z0-9]+", "_").replaceAll("(^_+|_+$)", "");
+        if (base.isEmpty()) base = "V" + UUID.randomUUID().toString().substring(0, 8).toUpperCase(Locale.ROOT);
+        return base.length() > 60 ? base.substring(0, 60) : base;
+    }
+
+    private static String colorHex(String optionType, String hexColor) {
+        return "COLOR".equals(normalize(optionType)) ? hexColor : null;
+    }
+
+    private static ApiException optionValueNotFound() {
+        return new ApiException(HttpStatus.NOT_FOUND, "PRODUCT_OPTION_VALUE_NOT_FOUND", "Option value not found");
     }
 
     private ProductRow editable(UUID shopId, UUID productId, long expectedVersion) {

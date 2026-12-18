@@ -476,6 +476,76 @@ public class ProductRepository {
                 "select count(*) from product_images where product_id=?", Integer.class, productId));
     }
 
+    // ---- Quản lý giá trị size/màu sau khi tạo sản phẩm ----
+
+    public Optional<UUID> optionId(UUID productId, String optionType) {
+        return jdbc.query("select id from product_options where product_id=? and option_type=? for update",
+                (rs, row) -> rs.getObject("id", UUID.class), productId, normalize(optionType)).stream().findFirst();
+    }
+
+    public List<OptionValueRow> optionValues(UUID optionId) {
+        return jdbc.query("select id,code,label from product_option_values where option_id=? order by sort_order,label",
+                (rs, row) -> new OptionValueRow(rs.getObject("id", UUID.class), rs.getString("code"),
+                        rs.getString("label")), optionId);
+    }
+
+    public void insertOptionValue(UUID optionId, UUID productId, String code, String label, String hexColor,
+                                  int sortOrder) {
+        jdbc.update("""
+                insert into product_option_values (id,option_id,product_id,code,label,hex_color,sort_order)
+                values (?,?,?,?,?,?,?)
+                """, UUID.randomUUID(), optionId, productId, normalize(code), clean(label), nullable(hexColor), sortOrder);
+    }
+
+    public void updateOptionValue(UUID valueId, String code, String label, String hexColor, Integer sortOrder) {
+        jdbc.update("""
+                update product_option_values set code=?,label=?,hex_color=?,sort_order=coalesce(?,sort_order)
+                where id=?
+                """, normalize(code), clean(label), nullable(hexColor), sortOrder, valueId);
+        // option_signature được ghép từ code -> tính lại cho mọi SKU dùng giá trị này.
+        jdbc.update(SIGNATURE_REFRESH + " where v.id in (select variant_id from variant_option_values where value_id=?)",
+                valueId);
+    }
+
+    public int variantsUsingValue(UUID valueId) {
+        return Objects.requireNonNull(jdbc.queryForObject(
+                "select count(*) from variant_option_values where value_id=?", Integer.class, valueId));
+    }
+
+    public void deleteOptionValue(UUID valueId) {
+        // Ảnh gắn với màu bị xoá trở thành ảnh chung của sản phẩm.
+        jdbc.update("update product_images set color_value_id=null where color_value_id=?", valueId);
+        jdbc.update("delete from product_option_values where id=?", valueId);
+    }
+
+    public boolean signatureTaken(UUID productId, String signature, UUID exceptVariantId) {
+        return exists("select exists(select 1 from product_variants where product_id=? and option_signature=? and id<>?)",
+                productId, signature, exceptVariantId);
+    }
+
+    public boolean variantHasOrders(UUID variantId) {
+        return exists("select exists(select 1 from order_items where variant_id=?)", variantId);
+    }
+
+    public void replaceVariantOptions(UUID variantId, UUID productId, Map<String, OptionSelection> selections) {
+        jdbc.update("delete from variant_option_values where variant_id=?", variantId);
+        jdbc.batchUpdate("insert into variant_option_values (variant_id,product_id,option_id,value_id) values (?,?,?,?)",
+                selections.values().stream()
+                        .map(selection -> new Object[]{variantId, productId, selection.optionId(), selection.valueId()})
+                        .toList());
+        jdbc.update(SIGNATURE_REFRESH + " where v.id=?", variantId);
+    }
+
+    // Cùng định dạng với signature(): "TYPE=CODE" sắp xếp tăng dần (collate C = so sánh như Java), nối bằng "|".
+    private static final String SIGNATURE_REFRESH = """
+            update product_variants v set option_signature=coalesce((
+                select string_agg(o.option_type || '=' || pv.code, '|' order by (o.option_type || '=' || pv.code) collate "C")
+                from variant_option_values x
+                join product_options o on o.id=x.option_id
+                join product_option_values pv on pv.id=x.value_id
+                where x.variant_id=v.id),'DEFAULT')
+            """;
+
     public boolean colorBelongsToProduct(UUID colorValueId, UUID productId) {
         return exists("""
                 select exists(select 1 from product_option_values v
@@ -811,6 +881,7 @@ public class ProductRepository {
                              Instant createdAt, Instant updatedAt) { }
     public record InventoryRow(UUID variantId, UUID productId, int onHand, int reserved, int reorderPoint) { }
     public record OptionSelection(UUID optionId, UUID valueId) { }
+    public record OptionValueRow(UUID id, String code, String label) { }
     public record VariantRow(UUID id, UUID productId, UUID shopId, String sellerSku, String status,
                              long priceMinor, Long compareAtPriceMinor, int reserved) { }
     public record ImageRow(UUID id, UUID productId, UUID variantId, boolean primary) { }
