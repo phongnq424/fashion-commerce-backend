@@ -54,6 +54,11 @@ public class SellerOnboardingController {
     @GetMapping("/me")
     public OnboardingResponse mine(Authentication identity) { return service.mine(userId(identity)); }
 
+    @GetMapping("/eligibility")
+    public RegistrationEligibilityResponse eligibility(Authentication identity) {
+        return service.eligibility(userId(identity));
+    }
+
     @GetMapping("/{onboardingId}")
     public OnboardingResponse get(Authentication identity, @PathVariable UUID onboardingId) {
         return service.getOwn(userId(identity), onboardingId);

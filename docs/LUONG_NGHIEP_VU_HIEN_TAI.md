@@ -688,7 +688,7 @@ Dùng **đơn khác đã giao**, còn hạn và **chưa bấm Đã nhận đư�
 
 **Ai làm:** Người muốn bán hàng.
 
-**Cần có:** Đã có tài khoản; chưa là người bán đã được duyệt.
+**Cần có:** Đã có tài khoản, chưa sở hữu shop, chưa có hồ sơ đang xử lý và chưa là người bán đã được duyệt. Tài khoản làm nhân viên các shop khác vẫn được đăng ký shop riêng nếu đủ các điều kiện này.
 
 **Các bước:**
 
@@ -697,6 +697,8 @@ Dùng **đơn khác đã giao**, còn hạn và **chưa bấm Đã nhận đư�
 3. Bấm Lưu & tiếp tục.
 
 **Kết quả cần thấy:** Tạo hồ sơ nháp và chuyển sang bước tiếp theo; shop chưa được bán công khai.
+
+**Lưu ý khi demo:** Mỗi tài khoản chỉ sở hữu một shop. Đã có hồ sơ nháp/bị từ chối thì chọn Tiếp tục đăng ký; hồ sơ chờ duyệt thì xem trạng thái. Shop đã đóng vẫn giữ liên kết chủ sở hữu nên không tự đăng ký shop mới được; màn hình sẽ báo rõ và hướng dẫn liên hệ hỗ trợ. Gửi đồng thời hai yêu cầu đăng ký chỉ tạo một shop, yêu cầu còn lại bị từ chối bằng lỗi nghiệp vụ.
 
 <a id="demo-38"></a>
 ### 038. Khai địa chỉ lấy hàng
@@ -1064,7 +1066,7 @@ Dùng **đơn khác đã giao**, còn hạn và **chưa bấm Đã nhận đư�
 2. Chọn Đóng shop và xác nhận.
 3. Kiểm tra trạng thái và khả năng thao tác/bán hàng sau khi đóng.
 
-**Kết quả cần thấy:** Shop thành đã đóng và không còn hoạt động bán bình thường.
+**Kết quả cần thấy:** Shop thành đã đóng và không còn hoạt động bán bình thường. Trong Các shop của tôi, shop đã đóng không còn nút Vào shop khả dụng; màn đăng ký báo rõ chưa thể tạo shop mới với tài khoản này.
 
 **Lưu ý khi demo:** Chưa có quy trình xử lý đầy đủ mọi đơn, trả hàng và tài chính còn mở trước khi đóng. Không dùng thao tác này trên shop chính để thử.
 
@@ -2268,7 +2270,7 @@ Dùng **đơn khác đã giao**, còn hạn và **chưa bấm Đã nhận đư�
 | Shop đóng gói xong là đã giao | Đóng gói chỉ chuyển chờ lấy hàng; vận hành/hãng cập nhật giao hàng. |
 | Đã giao là Hoàn thành | Đã giao là sự kiện hãng; khách xác nhận hoặc hết hạn hợp lệ mới hoàn tất. |
 | Đã thu COD là đã đối soát | Thu tiền và sàn xác nhận đối soát là hai thao tác khác nhau. |
-| Đối soát là shop có tiền rút | Còn bước xét quyết toán; các bộ kết nối vận chuyển hiện tại chỉ mô phỏng, không cộng số dư thật. |
+| Đối soát là shop có tiền rút | Còn bước xét quyết toán: chỉ khi đơn hoàn tất, hết hạn khiếu nại và không còn trả hàng đang mở thì hệ thống mới giải ngân, cộng doanh thu trừ phí sàn vào số dư khả dụng. |
 | Quyết toán là chuyển khoản | Quyết toán, số dư và yêu cầu rút tiền là các mốc khác nhau. App chưa tự chuyển khoản ngân hàng. |
 | Bấm Đã nhận được hàng rồi vẫn tạo trả hàng bình thường | Nút này đóng quyền tạo yêu cầu trả mới; dùng đơn riêng để demo trả hàng. |
 | Chat với shop là tin nhắn thật | Chat hiện giả lập trong trình duyệt. |

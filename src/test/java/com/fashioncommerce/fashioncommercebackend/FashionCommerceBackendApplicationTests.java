@@ -62,6 +62,7 @@ class FashionCommerceBackendApplicationTests {
     @Autowired RevokedAccessTokenRepository revokedAccessTokens;
     @Autowired PlatformTransactionManager transactions;
     @Autowired ProductRepository products;
+    @Autowired com.fashioncommerce.fashioncommercebackend.seller.service.SellerOnboardingService sellerOnboarding;
     @Autowired com.fashioncommerce.fashioncommercebackend.product.service.ProductService productService;
     @Autowired CommerceRepository commerce;
     @Autowired com.fashioncommerce.fashioncommercebackend.commerce.service.OrderService orderService;
@@ -251,6 +252,55 @@ class FashionCommerceBackendApplicationTests {
                 new UpdateVariantPricesRequest(2L, List.of(new VariantPriceItem(redM, 175000, null), new VariantPriceItem(redL, 180000, 200000L)))));
         assertThat(prices.version()).isEqualTo(3);
         assertThat(prices.variants()).anyMatch(v -> v.id().equals(redL) && v.priceMinor() == 180000);
+    }
+
+    @Test void registrationDistinguishesStaffOwnershipCompletedAndClosedShops() {
+        UserResponse user = newUser();
+        UUID otherShop = newShop(); joinShop(user.id(), otherShop);
+        assertThat(sellerOnboarding.eligibility(user.id()).canStart()).isTrue();
+        var request = new com.fashioncommerce.fashioncommercebackend.seller.dto.SellerOnboardingDtos.ShopProfileRequest(
+                "Registration Test", user.email(), "0912345678", null, null, null);
+        var draft = as(user, () -> sellerOnboarding.start(user.id(), request));
+        assertThat(sellerOnboarding.eligibility(user.id()).reason()).isEqualTo("SELLER_ONBOARDING_ACTIVE_EXISTS");
+        assertThat(as(user, () -> sellerOnboarding.mine(user.id())).id()).isEqualTo(draft.id());
+        jdbc.update("update seller_onboardings set status='COMPLETED',completed_at=now() where id=?", draft.id());
+        jdbc.update("update shops set status='ACTIVE',activated_at=now() where id=?", draft.shop().shopId());
+        assertThat(as(user, () -> sellerOnboarding.mine(user.id())).status()).isEqualTo("COMPLETED");
+        assertThat(sellerOnboarding.eligibility(user.id()).reason()).isEqualTo("SHOP_OWNER_LIMIT_REACHED");
+        jdbc.update("update shops set status='CLOSED' where id=?", draft.shop().shopId());
+        assertThat(sellerOnboarding.eligibility(user.id()).reason()).isEqualTo("SHOP_CLOSED");
+        assertThatThrownBy(() -> as(user, () -> sellerOnboarding.start(user.id(), request)))
+                .isInstanceOfSatisfying(com.fashioncommerce.fashioncommercebackend.common.exception.ApiException.class,
+                        ex -> assertThat(ex.getCode()).isEqualTo("SHOP_CLOSED"));
+        assertThat(jdbc.queryForObject("select count(*) from shops where owner_user_id=?", Integer.class, user.id())).isOne();
+    }
+
+    @Test
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    void parallelRegistrationCreatesOnlyOneShopAndReturnsABusinessConflict() throws Exception {
+        TransactionTemplate setup = new TransactionTemplate(transactions);
+        UserResponse user = setup.execute(status -> newUser());
+        var request = new com.fashioncommerce.fashioncommercebackend.seller.dto.SellerOnboardingDtos.ShopProfileRequest(
+                "Parallel registration", user.email(), "0912345678", null, null, null);
+        var pool = Executors.newFixedThreadPool(2);
+        CountDownLatch ready = new CountDownLatch(2), start = new CountDownLatch(1);
+        Callable<String> attempt = () -> {
+            ready.countDown(); start.await();
+            try {
+                as(user, () -> sellerOnboarding.start(user.id(), request));
+                return "CREATED";
+            } catch (com.fashioncommerce.fashioncommercebackend.common.exception.ApiException ex) {
+                return ex.getCode();
+            }
+        };
+        try {
+            var first = pool.submit(attempt); var second = pool.submit(attempt);
+            assertThat(ready.await(5, TimeUnit.SECONDS)).isTrue(); start.countDown();
+            assertThat(List.of(first.get(15, TimeUnit.SECONDS), second.get(15, TimeUnit.SECONDS)))
+                    .containsExactlyInAnyOrder("CREATED", "SELLER_ONBOARDING_ACTIVE_EXISTS");
+            assertThat(jdbc.queryForObject("select count(*) from shops where owner_user_id=?", Integer.class, user.id())).isOne();
+            assertThat(jdbc.queryForObject("select count(*) from seller_onboardings where applicant_user_id=?", Integer.class, user.id())).isOne();
+        } finally { start.countDown(); pool.shutdownNow(); }
     }
 
     @Test void productVersionAndPublicCursorQueryUsePostgresSchema() {
@@ -487,13 +537,15 @@ class FashionCommerceBackendApplicationTests {
         assertThat(jdbc.queryForObject("select status from shop_orders where id=?", String.class, shopOrderId)).isEqualTo("COMPLETED");
         assertThat(jdbc.queryForObject("select status from orders where id=?", String.class, order.id())).isEqualTo("COMPLETED");
 
-        // The system releases once; sandbox money never reaches the payable ledger.
+        // The system releases once and credits the seller ledger once: sale credit plus platform fee.
         assertThat(settlementReleases.runOnce().released()).isOne();
         assertThat(settlementReleases.runOnce().released()).isZero();
         assertThat(jdbc.queryForObject("select ledger_mode from seller_settlement_releases where shop_order_id=?",
-                String.class, shopOrderId)).isEqualTo("SANDBOX_SIMULATED");
+                String.class, shopOrderId)).isEqualTo("LEDGER");
         assertThat(jdbc.queryForObject("select count(*) from shop_finance_entries where shop_id=?", Long.class, shopId))
-                .isEqualTo(entriesBefore);
+                .isEqualTo(entriesBefore + 2);
+        assertThat(jdbc.queryForObject("select status from shop_finance_settlements where shop_order_id=?",
+                String.class, shopOrderId)).isEqualTo("SETTLED");
     }
 
     @Test void claimWindowExpiryCompletesAndReleasesOnceButAnOpenReturnBlocksBoth() {
@@ -513,7 +565,7 @@ class FashionCommerceBackendApplicationTests {
                         "SANDBOX-2", null, null)));
         // Inside the 7-day window nothing completes or releases.
         assertThat(settlementReleases.runOnce()).isEqualTo(
-                new com.fashioncommerce.fashioncommercebackend.finance.settlement.SettlementReleaseService.RunResult(0, 0));
+                new com.fashioncommerce.fashioncommercebackend.finance.settlement.SettlementReleaseService.RunResult(0, 0, 0));
 
         jdbc.update("update shipments set delivered_at=now()-interval '8 days' where id=?", shipmentId);
         // Changing historical delivery timestamps or current shop settings must not change the stored deadline.

@@ -20,12 +20,16 @@ public class ShopFinanceRepository {
                 Boolean.class, shopId));
     }
 
-    /** All configured shipping modes are sandbox data and never touch the payable ledger. */
-    public boolean sandboxShopOrder(UUID shopOrderId) {
-        return Boolean.TRUE.equals(jdbc.queryForObject("""
-                select exists(select 1 from shipments where shop_order_id=? and provider_mode in ('MOCK','GHN_STAGING','MANUAL'))
-                """, Boolean.class, shopOrderId));
+    /** Succeeded refunds of one shop order, oldest first, so a settlement can catch up unposted ones. */
+    public List<SucceededRefund> succeededRefunds(UUID shopOrderId) {
+        return jdbc.query("""
+                select id,amount_minor,coalesce(processed_at,updated_at) processed_at from refunds
+                where shop_order_id=? and status='SUCCEEDED' order by coalesce(processed_at,updated_at),id
+                """, (rs, row) -> new SucceededRefund(rs.getObject("id", UUID.class), rs.getLong("amount_minor"),
+                rs.getTimestamp("processed_at").toInstant()), shopOrderId);
     }
+
+    public record SucceededRefund(UUID id, long amountMinor, Instant processedAt) { }
 
     public void ensureShop(UUID shopId) {
         jdbc.update("insert into shop_finance_settings(shop_id) select id from shops where id=? on conflict do nothing", shopId);

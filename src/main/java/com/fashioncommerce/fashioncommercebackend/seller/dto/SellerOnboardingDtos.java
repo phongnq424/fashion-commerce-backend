@@ -10,6 +10,10 @@ import java.util.Map;
 import java.util.UUID;
 
 public final class SellerOnboardingDtos {
+    public record RegistrationEligibilityResponse(
+            boolean canStart, String reason,
+            UUID ownedShopId, String ownedShopName, String ownedShopStatus,
+            UUID onboardingId, String onboardingStatus) { }
     private SellerOnboardingDtos() { }
 
     public record ShopProfileRequest(

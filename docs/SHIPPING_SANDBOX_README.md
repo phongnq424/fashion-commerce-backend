@@ -45,7 +45,7 @@ Nếu danh sách tài khoản không mở được hoặc lệnh demo báo đang
 4. **Admin** đăng nhập 5174, mở http://localhost:5174/shipping. Chọn vận đơn vừa tạo; mô phỏng **Đã lấy hàng → Đang vận chuyển → Đang giao tới khách → Đã giao**.
 5. Quay lại tài khoản **khách mua**, mở đơn đó. Đơn là **Đã giao**, chưa phải **Hoàn tất**. Bấm **Đã nhận được hàng**. Chỉ người mua đơn đó mới xác nhận được.
 6. **Admin có quyền tài chính** mở http://localhost:5174/cod, tìm khoản COD của đơn và đối soát. Trong bản thử dùng mã tham chiếu giả như `DS-DEMO-001`. Đối soát là ghi nhận đã kiểm tra khoản thu hộ; chưa cộng số dư shop.
-7. Mở http://localhost:5174/settlements và chạy kiểm tra điều kiện quyết toán. Khi đơn đã giao, khách xác nhận, COD đối soát và không còn khiếu nại đang mở, xuất hiện **một bản ghi mô phỏng**. Chạy lại không tạo thêm bản ghi của cùng đơn. **Số dư rút tiền của shop phải giữ nguyên.**
+7. Mở http://localhost:5174/settlements và chạy kiểm tra điều kiện quyết toán. Khi đơn đã giao, khách xác nhận, COD đối soát và không còn khiếu nại đang mở, xuất hiện **một bản ghi giải ngân** và số dư khả dụng của shop tăng thêm doanh thu đơn trừ phí sàn. Chạy lại không tạo thêm bản ghi và không cộng tiền lần nữa.
 
 Để thử giữ quyết toán: trước bước 7, cho shop báo sai lệch vận chuyển. Hệ thống giữ quyết toán tới khi vận hành xử lý báo cáo tại http://localhost:5174/shipping-disputes.
 
@@ -203,7 +203,7 @@ flowchart LR
 
 Hệ thống lưu yêu cầu trước khi gọi GHN, gửi `client_order_code` cố định cho mỗi lần tạo vận đơn. Hết thời gian chờ thì giữ `UNCERTAIN` — chưa biết GHN đã nhận chưa; thử lại dùng cùng mã để chống trùng. Bị từ chối rõ ràng hoặc vận đơn đã hủy thì có thể mở lần yêu cầu mới.
 
-Polling và webhook qua cùng bộ xử lý sự kiện. `shipping_event_inbox` lưu sự kiện để chống xử lý lặp; trạng thái cũ không đẩy lùi hành trình. Quyết toán chỉ được ghi khi đủ điều kiện và không còn trả hàng/báo sai lệch đang mở. Cả ba chế độ tạo bản ghi `SANDBOX_SIMULATED`: **mô phỏng, không cộng số dư rút tiền**.
+Polling và webhook qua cùng bộ xử lý sự kiện. `shipping_event_inbox` lưu sự kiện để chống xử lý lặp; trạng thái cũ không đẩy lùi hành trình. Quyết toán chỉ được ghi khi đủ điều kiện và không còn trả hàng/báo sai lệch đang mở. Cả ba chế độ tạo bản ghi `LEDGER`: giải ngân **cộng doanh thu trừ phí sàn vào số dư khả dụng** của shop (app demo chỉ giao qua sandbox, nên không có luồng tiền thật nào khác). Bản ghi `SANDBOX_SIMULATED` cũ được job giải ngân cộng bù một lần rồi chuyển thành `LEDGER`.
 
 ## E. Kiểm thử và giới hạn hiện tại
 

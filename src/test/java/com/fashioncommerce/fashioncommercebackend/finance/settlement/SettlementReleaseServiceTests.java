@@ -6,6 +6,7 @@ import com.fashioncommerce.fashioncommercebackend.common.notification.Notificati
 import com.fashioncommerce.fashioncommercebackend.finance.FinancePostingService;
 import com.fashioncommerce.fashioncommercebackend.finance.ShopFinanceRepository;
 import com.fashioncommerce.fashioncommercebackend.finance.settlement.SettlementRepository.Candidate;
+import com.fashioncommerce.fashioncommercebackend.finance.settlement.SettlementRepository.SimulatedRelease;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -17,7 +18,6 @@ import java.util.Optional;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
@@ -36,23 +36,23 @@ class SettlementReleaseServiceTests {
     }
 
     @Test
-    void sandboxReleaseIsSimulatedAndNeverPostsToTheLedger() {
+    void sandboxReleaseCreditsTheLedgerOnce() {
         when(settlements.lockEligible(shopOrderId)).thenReturn(Optional.of(candidate("GHN_STAGING")));
-        when(settlements.insertRelease(any(), eq("SANDBOX_SIMULATED"))).thenReturn(true);
+        when(settlements.insertRelease(any(), eq("LEDGER"))).thenReturn(true);
 
         assertThat(service.runOnce().released()).isEqualTo(1);
-        verifyNoInteractions(finance);
+        verify(finance).settleCod(eq(shopId), eq(shopOrderId), eq(codId), isNull(), any());
     }
 
     @Test
-    void manualReleaseIsAlsoSimulatedExactlyOnce() {
+    void aSecondRunNeverCreditsTheSameOrderAgain() {
         when(settlements.lockEligible(shopOrderId)).thenReturn(Optional.of(candidate("MANUAL")));
-        when(settlements.insertRelease(any(), eq("SANDBOX_SIMULATED"))).thenReturn(true, false);
+        when(settlements.insertRelease(any(), eq("LEDGER"))).thenReturn(true, false);
 
         service.runOnce();
         service.runOnce();
 
-        verifyNoInteractions(finance);
+        verify(finance, times(1)).settleCod(any(), any(), any(), any(), any());
     }
 
     @Test
@@ -64,16 +64,46 @@ class SettlementReleaseServiceTests {
     }
 
     @Test
-    void ledgerGuardRefusesSandboxOrdersWhoeverCallsIt() {
+    void releasesRecordedAsSimulationsAreCreditedExactlyOnce() {
+        when(settlements.candidates(anyInt())).thenReturn(List.of());
+        SimulatedRelease simulated = new SimulatedRelease(shopId, shopOrderId, codId);
+        when(settlements.simulatedReleases(anyInt())).thenReturn(List.of(simulated));
+        when(settlements.markPosted(shopOrderId)).thenReturn(true, false);
+
+        assertThat(service.runOnce().creditedSimulated()).isOne();
+        assertThat(service.runOnce().creditedSimulated()).isZero();
+        verify(finance, times(1)).settleCod(eq(shopId), eq(shopOrderId), eq(codId), isNull(), any());
+    }
+
+    @Test
+    void oneFailingOrderDoesNotStopTheOthers() {
+        UUID otherOrder = UUID.randomUUID();
+        Candidate other = new Candidate(otherOrder, shopId, UUID.randomUUID(), 100_000, "MOCK", true, true, 0);
+        when(settlements.candidates(anyInt())).thenReturn(List.of(candidate("MOCK"), other));
+        when(settlements.lockEligible(shopOrderId)).thenReturn(Optional.of(candidate("MOCK")));
+        when(settlements.lockEligible(otherOrder)).thenReturn(Optional.of(other));
+        when(settlements.insertRelease(any(), eq("LEDGER"))).thenReturn(true);
+        doThrow(new IllegalStateException("broken")).when(finance)
+                .settleCod(any(), eq(shopOrderId), any(), any(), any());
+
+        assertThat(service.runOnce().released()).isOne();
+        verify(finance).settleCod(any(), eq(otherOrder), any(), any(), any());
+    }
+
+    @Test
+    void settlementCatchesUpRefundsThatWereNeverPosted() {
         ShopFinanceRepository ledger = mock(ShopFinanceRepository.class);
-        when(ledger.sandboxShopOrder(shopOrderId)).thenReturn(true);
+        UUID refundId = UUID.randomUUID();
+        Instant refundedAt = Instant.parse("2026-12-17T10:00:00Z");
+        when(ledger.succeededRefunds(shopOrderId))
+                .thenReturn(List.of(new ShopFinanceRepository.SucceededRefund(refundId, 50_000, refundedAt)));
         FinancePostingService posting = new FinancePostingService(ledger);
 
-        assertThatThrownBy(() -> posting.settleCod(shopId, shopOrderId, codId, null, Instant.now()))
-                .isInstanceOf(IllegalStateException.class);
-        posting.recordRefund(shopId, shopOrderId, UUID.randomUUID(), 10_000, null, Instant.now());
-        verify(ledger, never()).settleCod(any(), any(), any(), any(), any());
-        verify(ledger, never()).recordRefund(any(), any(), any(), anyLong(), any(), any());
+        posting.settleCod(shopId, shopOrderId, codId, null, Instant.now());
+
+        var order = inOrder(ledger);
+        order.verify(ledger).settleCod(eq(shopId), eq(shopOrderId), eq(codId), isNull(), any());
+        order.verify(ledger).recordRefund(shopId, shopOrderId, refundId, 50_000, null, refundedAt);
     }
 
     @Test
