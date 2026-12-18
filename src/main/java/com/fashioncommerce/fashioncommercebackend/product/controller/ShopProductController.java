@@ -73,6 +73,40 @@ public class ShopProductController {
         return service.updateVariant(CurrentIdentity.userId(identity).orElseThrow(), shopId, productId, variantId, request);
     }
 
+    @PostMapping("/{productId}/options/{optionType}/values")
+    @ResponseStatus(HttpStatus.CREATED)
+    public ProductResponse addOptionValue(Authentication identity, @PathVariable UUID shopId,
+                                          @PathVariable UUID productId, @PathVariable String optionType,
+                                          @Valid @RequestBody AddOptionValueRequest request) {
+        return service.addOptionValue(CurrentIdentity.userId(identity).orElseThrow(), shopId, productId,
+                optionType, request);
+    }
+
+    @PatchMapping("/{productId}/options/{optionType}/values/{valueId}")
+    public ProductResponse updateOptionValue(Authentication identity, @PathVariable UUID shopId,
+                                             @PathVariable UUID productId, @PathVariable String optionType,
+                                             @PathVariable UUID valueId,
+                                             @Valid @RequestBody UpdateOptionValueRequest request) {
+        return service.updateOptionValue(CurrentIdentity.userId(identity).orElseThrow(), shopId, productId,
+                optionType, valueId, request);
+    }
+
+    @DeleteMapping("/{productId}/options/{optionType}/values/{valueId}")
+    public ProductResponse deleteOptionValue(Authentication identity, @PathVariable UUID shopId,
+                                             @PathVariable UUID productId, @PathVariable String optionType,
+                                             @PathVariable UUID valueId, @RequestParam long expectedVersion) {
+        return service.deleteOptionValue(CurrentIdentity.userId(identity).orElseThrow(), shopId, productId,
+                optionType, valueId, expectedVersion);
+    }
+
+    @PutMapping("/{productId}/variants/{variantId}/options")
+    public ProductResponse updateVariantOptions(Authentication identity, @PathVariable UUID shopId,
+                                                @PathVariable UUID productId, @PathVariable UUID variantId,
+                                                @Valid @RequestBody UpdateVariantOptionsRequest request) {
+        return service.updateVariantOptions(CurrentIdentity.userId(identity).orElseThrow(), shopId, productId,
+                variantId, request);
+    }
+
     @PutMapping("/{productId}/variants/{variantId}/price")
     public ProductResponse updateVariantPrice(Authentication identity, @PathVariable UUID shopId,
                                               @PathVariable UUID productId, @PathVariable UUID variantId,

@@ -217,6 +217,27 @@ public final class ProductDtos {
         }
     }
 
+    /** Thêm 1 size/màu vào trục phân loại đã có. code bỏ trống -> sinh từ label (bỏ dấu, viết hoa). */
+    public record AddOptionValueRequest(
+            @NotNull @PositiveOrZero Long expectedVersion,
+            @Pattern(regexp = "[A-Za-z0-9_-]{1,60}") String code,
+            @NotBlank @Size(max = 100) String label,
+            @Pattern(regexp = "#[0-9A-Fa-f]{6}") String hexColor,
+            @Min(0) @Max(1000) Integer sortOrder) { }
+
+    /** Sửa tên/mã màu của 1 giá trị (áp dụng cho mọi SKU dùng giá trị đó). hexColor null = bỏ mã màu. */
+    public record UpdateOptionValueRequest(
+            @NotNull @PositiveOrZero Long expectedVersion,
+            @Pattern(regexp = "[A-Za-z0-9_-]{1,60}") String code,
+            @NotBlank @Size(max = 100) String label,
+            @Pattern(regexp = "#[0-9A-Fa-f]{6}") String hexColor,
+            @Min(0) @Max(1000) Integer sortOrder) { }
+
+    /** Đổi size/màu của 1 SKU (SKU chưa từng có đơn hàng). */
+    public record UpdateVariantOptionsRequest(
+            @NotNull @PositiveOrZero Long expectedVersion,
+            @NotEmpty Map<@NotBlank String, @NotBlank String> selections) { }
+
     public record UpdateImageColorRequest(
             @NotNull @PositiveOrZero Long expectedVersion,
             UUID colorValueId) { }

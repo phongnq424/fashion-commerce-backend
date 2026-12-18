@@ -70,7 +70,15 @@ public class ReviewService {
                 new ApiException(HttpStatus.UNPROCESSABLE_CONTENT, "REVIEW_NOT_ELIGIBLE",
                         "Only a delivered order item that has not been reviewed can be reviewed"));
         UUID reviewId = reviews.create(item, request);
-        return reviews.review(reviewId).orElseThrow();
+        ReviewResponse created = reviews.review(reviewId).orElseThrow();
+        // Báo cho chủ shop và nhân viên có quyền trả lời đánh giá của shop này.
+        String product = created.productName() == null ? "sản phẩm của shop" : "\"" + created.productName() + "\"";
+        reviews.reviewRecipients(item.shopId()).forEach(recipient -> notifications.create(recipient,
+                "REVIEW_CREATED", "Có đánh giá mới " + created.rating() + "★",
+                "Khách hàng vừa đánh giá " + created.rating() + " sao cho " + product + ".", Map.of(
+                        "reviewId", reviewId.toString(), "shopId", item.shopId().toString(),
+                        "productId", item.productId().toString(), "rating", created.rating())));
+        return created;
     }
 
     @Transactional
