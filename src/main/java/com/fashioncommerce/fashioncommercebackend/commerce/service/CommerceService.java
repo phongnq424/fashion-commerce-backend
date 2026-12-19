@@ -12,6 +12,8 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.fashioncommerce.fashioncommercebackend.commerce.shipping.ShippingPricing;
+
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.*;
@@ -214,9 +216,15 @@ public class CommerceService {
                 item.priceMinor(), item.quantity(),
                 Math.multiplyExact(item.priceMinor(), item.quantity()))).toList();
         long subtotal = snapshots.stream().mapToLong(CheckoutItemSnapshot::lineSubtotalMinor).sum();
-        long shippingFee = first.defaultShippingFeeMinor();
+        String carrier = commerce.shippingCarrier(first.shopId()).orElseThrow(() ->
+                new ApiException(HttpStatus.UNPROCESSABLE_CONTENT, "SHIPPING_PROVIDER_NOT_CONFIGURED",
+                        "Shop needs an enabled carrier and pickup address before checkout"));
+        ShippingPlan plan = ShippingPricing.estimate(carrier, items.stream().map(item ->
+                new ShippingPricing.Item(item.quantity(), item.weightGrams(), item.lengthMm(),
+                        item.widthMm(), item.heightMm())).toList());
+        long shippingFee = plan.feeMinor();
         return new CheckoutShopSnapshot(first.shopId(), first.shopName(), first.shopSlug(), subtotal,
-                shippingFee, 0, Math.addExact(subtotal, shippingFee), snapshots);
+                shippingFee, 0, Math.addExact(subtotal, shippingFee), snapshots, plan);
     }
 
     private void validateCheckoutItem(CartItemRow item, Long expectedPrice, List<CheckoutIssue> issues) {

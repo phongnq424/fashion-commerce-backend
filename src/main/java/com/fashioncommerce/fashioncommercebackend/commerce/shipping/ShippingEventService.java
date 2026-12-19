@@ -14,6 +14,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -25,6 +26,9 @@ import java.util.UUID;
 @Service
 public class ShippingEventService {
     public enum Outcome { APPLIED, IGNORED, DUPLICATE }
+
+    /** Carriers that move no real cash: their COD is collected and remitted by the system (see V39). */
+    static final Set<String> SIMULATED_MODES = Set.of("MOCK", "GHN_STAGING");
 
     private final ShippingRepository shipments;
     private final ShopOrderRepository orders;
@@ -82,7 +86,7 @@ public class ShippingEventService {
                     orders.synchronizeOrder(order.orderId(), actor, "Carrier delivery verified");
                 }
                 cod.collectedByCarrier(shipment.shopOrderId(), shipment.mode() + ":" + shipment.trackingNumber(),
-                        event.occurredAt());
+                        event.occurredAt(), SIMULATED_MODES.contains(shipment.mode()));
                 notifyBuyer(order, "ORDER_DELIVERED", "Đơn hàng đã giao thành công",
                         "Vui lòng kiểm tra và bấm \"Đã nhận được hàng\" nếu hàng đúng mô tả.", "DELIVERED");
             }

@@ -22,10 +22,7 @@ import java.util.UUID;
  */
 @Service
 public class OrderCompletionService {
-    static final String OPEN_RETURN = """
-            exists(select 1 from return_requests rr where rr.shop_order_id=so.id
-                   and rr.status in ('REQUESTED','APPROVED','RETURNING','RECEIVED'))
-            """;
+    static final String OPEN_RETURN = ReceiptConfirmationPolicy.OPEN_RETURN_SQL;
 
     private final JdbcTemplate jdbc;
     private final ShopOrderRepository orders;
@@ -88,12 +85,8 @@ public class OrderCompletionService {
     }
 
     private boolean hasOpenClaim(UUID shopOrderId) {
-        return Boolean.TRUE.equals(jdbc.queryForObject("""
-                select exists(select 1 from return_requests where shop_order_id=?
-                    and status in ('REQUESTED','APPROVED','RETURNING','RECEIVED'))
-                or exists(select 1 from shipping_disputes d join shipments sh on sh.id=d.shipment_id
-                    where sh.shop_order_id=? and d.status='OPEN')
-                """, Boolean.class, shopOrderId, shopOrderId));
+        return Boolean.TRUE.equals(jdbc.queryForObject("select " + ReceiptConfirmationPolicy.OPEN_CLAIM_SQL
+                + " from shop_orders so where so.id=?", Boolean.class, shopOrderId));
     }
 
     private void complete(ShopOrderStateRow order, UUID actor, String note) {

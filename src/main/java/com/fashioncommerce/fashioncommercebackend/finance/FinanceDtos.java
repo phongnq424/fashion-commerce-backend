@@ -23,7 +23,7 @@ public final class FinanceDtos {
     public record SettlementResponse(UUID id, UUID shopOrderId, UUID codCollectionId, String currency,
                                      long grossSalesMinor, long feeBaseMinor, int platformFeeRateBp,
                                      long platformFeeMinor, long refundedMinor, long feeReversedMinor,
-                                     long netRevenueMinor, String status, Instant settledAt) { }
+                                     long netRevenueMinor, String status, Instant settledAt, long carrierFeeMinor) { }
 
     public record CreatePayoutRequest(@Positive long amountMinor, @Size(max = 500) String note) { }
     public record PayoutDecisionRequest(@Min(0) long expectedVersion,
@@ -54,9 +54,19 @@ public final class FinanceDtos {
     public record OrderMetrics(long placed, long completed, long cancelled, long returned,
                                long averageCompletedOrderMinor) { }
     public record FinancialMetrics(long grossSalesMinor, long platformFeeMinor, long refundedMinor,
-                                   long feeReversedMinor, long netRevenueMinor) { }
+                                   long feeReversedMinor, long netRevenueMinor, long carrierFeeMinor) {
+        public FinancialMetrics(long grossSalesMinor, long platformFeeMinor, long refundedMinor,
+                                long feeReversedMinor, long netRevenueMinor) {
+            this(grossSalesMinor, platformFeeMinor, refundedMinor, feeReversedMinor, netRevenueMinor, 0);
+        }
+    }
     public record DailySalesResponse(LocalDate date, long settledOrders, long grossSalesMinor,
-                                     long platformFeeMinor, long refundedMinor, long netRevenueMinor) { }
+                                     long platformFeeMinor, long refundedMinor, long netRevenueMinor, long carrierFeeMinor) {
+        public DailySalesResponse(LocalDate date, long settledOrders, long grossSalesMinor,
+                long platformFeeMinor, long refundedMinor, long netRevenueMinor) {
+            this(date, settledOrders, grossSalesMinor, platformFeeMinor, refundedMinor, netRevenueMinor, 0);
+        }
+    }
     public record SalesReportResponse(UUID shopId, String currency, ReportPeriod period,
                                       OrderMetrics orders, FinancialMetrics finance,
                                       List<DailySalesResponse> daily) { }

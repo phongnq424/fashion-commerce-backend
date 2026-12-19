@@ -19,7 +19,8 @@ import java.util.*;
 
 @Service
 public class ShopService {
-    private static final Set<String> SHOP_STATUSES = Set.of("ACTIVE", "SUSPENDED", "CLOSED");
+    // Same values as ck_shops_status_allowed (V7): DRAFT is a shop whose seller onboarding is not finished yet.
+    private static final Set<String> SHOP_STATUSES = Set.of("DRAFT", "ACTIVE", "SUSPENDED", "CLOSED");
 
     private final ShopRepository shops;
     private final SellerRepository sellers;

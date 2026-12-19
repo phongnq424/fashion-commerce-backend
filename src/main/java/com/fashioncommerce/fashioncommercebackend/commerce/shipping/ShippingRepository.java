@@ -17,7 +17,7 @@ public class ShippingRepository {
     private static final String SHIPMENT_COLUMNS = """
             sh.id,sh.shop_order_id,so.shop_id,so.order_id,sh.status,sh.provider_mode,sh.request_state,
             sh.tracking_number,sh.client_order_code,sh.carrier_code,sh.booking_attempt,
-            sh.last_provider_status,sh.last_provider_error,sh.provider_fee_minor
+            sh.last_provider_status,sh.last_provider_error,sh.provider_fee_minor,sh.parcel_snapshot::text
             """;
 
     private final JdbcTemplate jdbc;
@@ -76,6 +76,11 @@ public class ShippingRepository {
                 where id=?
                 """, carrierCode, mapper.writeValueAsString(origin), mapper.writeValueAsString(destination),
                 mode, attempt, clientOrderCode, id);
+    }
+
+    public void saveParcel(UUID id, ParcelRequest request) {
+        jdbc.update("update shipments set parcel_snapshot=?::jsonb where id=?",
+                mapper.writeValueAsString(request), id);
     }
 
     public void markPending(UUID id) {
@@ -241,7 +246,8 @@ public class ShippingRepository {
                 rs.getObject("shop_id", UUID.class), rs.getObject("order_id", UUID.class), rs.getString("status"),
                 rs.getString("provider_mode"), rs.getString("request_state"), rs.getString("tracking_number"),
                 rs.getString("client_order_code"), rs.getString("carrier_code"), rs.getInt("booking_attempt"),
-                rs.getString("last_provider_status"), rs.getString("last_provider_error"), providerFee);
+                rs.getString("last_provider_status"), rs.getString("last_provider_error"), providerFee,
+                rs.getString("parcel_snapshot") == null ? null : mapper.readValue(rs.getString("parcel_snapshot"), ParcelRequest.class));
     }
 
     private AdminShipmentSummary mapAdmin(ResultSet rs, int row) throws SQLException {
@@ -278,7 +284,14 @@ public class ShippingRepository {
     public record ShipmentRecord(UUID id, UUID shopOrderId, UUID shopId, UUID orderId, String status,
                                  String mode, String requestState, String trackingNumber, String clientOrderCode,
                                  String carrierCode, int bookingAttempt, String lastProviderStatus,
-                                 String lastProviderError, Long providerFeeMinor) {
+                                 String lastProviderError, Long providerFeeMinor, ParcelRequest parcel) {
+        public ShipmentRecord(UUID id, UUID shopOrderId, UUID shopId, UUID orderId, String status,
+                String mode, String requestState, String trackingNumber, String clientOrderCode,
+                String carrierCode, int bookingAttempt, String lastProviderStatus,
+                String lastProviderError, Long providerFeeMinor) {
+            this(id, shopOrderId, shopId, orderId, status, mode, requestState, trackingNumber, clientOrderCode,
+                    carrierCode, bookingAttempt, lastProviderStatus, lastProviderError, providerFeeMinor, null);
+        }
         public boolean confirmed() { return "CONFIRMED".equals(requestState); }
     }
 

@@ -1,6 +1,7 @@
 package com.fashioncommerce.fashioncommercebackend.commerce.repository;
 
 import com.fashioncommerce.fashioncommercebackend.commerce.dto.CommerceDtos.*;
+import com.fashioncommerce.fashioncommercebackend.commerce.completion.ReceiptConfirmationPolicy;
 import com.fashioncommerce.fashioncommercebackend.commerce.payment.PaymentMethodStrategy.InventoryMode;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
@@ -15,6 +16,16 @@ import java.util.*;
 
 @Repository
 public class OrderRepository {
+    /**
+     * The buyer may cancel only before any shop has accepted its part of the order. This one rule backs
+     * both the cancel check and the cancellable flag the buyer's screens show, so they cannot drift apart.
+     */
+    private static final String BUYER_CANCELLABLE_SQL = """
+            (o.status in ('PENDING_PAYMENT','CONFIRMED') and not exists (
+                select 1 from shop_orders so where so.order_id=o.id
+                and so.status not in ('PENDING_PAYMENT','PENDING_CONFIRMATION','CANCELLED')))
+            """;
+
     private final JdbcTemplate jdbc;
     private final ObjectMapper mapper;
     private final com.fashioncommerce.fashioncommercebackend.common.asset.AssetUrlResolver assetUrls;
@@ -93,11 +104,11 @@ public class OrderRepository {
         jdbc.batchUpdate("""
                 insert into shop_orders
                     (id,order_id,shop_id,shop_order_number,status,items_subtotal_minor,
-                     shipping_fee_minor,discount_total_minor,total_minor)
-                values (?,?,?,?,?,?,?,?,?)
+                     shipping_fee_minor,discount_total_minor,total_minor,shipping_plan)
+                values (?,?,?,?,?,?,?,?,?,?::jsonb)
                 """, shops.stream().map(shop -> new Object[]{shop.id(), shop.orderId(), shop.shopId(),
                 shop.shopOrderNumber(), shop.status(), shop.itemsSubtotalMinor(), shop.shippingFeeMinor(),
-                shop.discountTotalMinor(), shop.totalMinor()}).toList());
+                shop.discountTotalMinor(), shop.totalMinor(), shop.shippingPlan() == null ? null : json(shop.shippingPlan())}).toList());
         jdbc.batchUpdate("update shop_orders set confirmed_at=now() where id=? and status='PROCESSING'",
                 shops.stream().map(shop -> new Object[]{shop.id()}).toList());
         jdbc.batchUpdate("""
@@ -216,13 +227,16 @@ public class OrderRepository {
                        (select count(*) from shop_orders so where so.order_id=o.id) shop_count,
                        (select count(*) from order_items oi where oi.order_id=o.id) item_count,
                        (select pi.status from payment_intents pi where pi.order_id=o.id
-                        order by pi.created_at desc limit 1) payment_status
+                        order by pi.created_at desc limit 1) payment_status,
+                       """ + BUYER_CANCELLABLE_SQL + """
+                        cancellable
                 from orders o where o.buyer_id=? order by o.placed_at desc,o.id desc limit ? offset ?
                 """, (rs, row) -> new OrderSummaryResponse(rs.getObject("id", UUID.class),
                 rs.getString("order_number"), rs.getString("status"),
                 PaymentMethod.valueOf(rs.getString("payment_method")), rs.getLong("grand_total_minor"),
                 rs.getString("currency"), rs.getInt("shop_count"), rs.getInt("item_count"),
-                rs.getString("payment_status"), instant(rs, "placed_at")), buyerId, limitPlusOne, offset);
+                rs.getString("payment_status"), instant(rs, "placed_at"), rs.getBoolean("cancellable")),
+                buyerId, limitPlusOne, offset);
     }
 
     public Optional<PaymentResponse> paymentForBuyer(UUID buyerId, UUID paymentId) {
@@ -271,12 +285,9 @@ public class OrderRepository {
                 rs.getInt("quantity_on_hand"), rs.getInt("quantity_reserved")), shopOrderId);
     }
 
-    public boolean allShopOrdersCancellable(UUID orderId) {
-        return Boolean.TRUE.equals(jdbc.queryForObject("""
-                select not exists (
-                    select 1 from shop_orders where order_id=?
-                    and status not in ('PENDING_PAYMENT','PENDING_CONFIRMATION','CANCELLED'))
-                """, Boolean.class, orderId));
+    public boolean buyerCancellable(UUID orderId) {
+        return Boolean.TRUE.equals(jdbc.queryForObject(
+                "select " + BUYER_CANCELLABLE_SQL + " from orders o where o.id=?", Boolean.class, orderId));
     }
 
     public void releaseInventoryForCancellation(List<ReservationRow> reservations, UUID buyerId) {
@@ -415,12 +426,13 @@ public class OrderRepository {
                 shop.id(), shop.shopId(), shop.number(), shop.status(), shop.itemsSubtotalMinor(),
                 shop.shippingFeeMinor(), shop.discountTotalMinor(), shop.totalMinor(),
                 items.getOrDefault(shop.id(), List.of()), shipments.shipment(shop.id()).orElse(null),
-                shop.returnDeadlineAt(), shop.returnable())).toList();
+                shop.returnDeadlineAt(), shop.returnable(), shop.receiptConfirmable(), shop.activeReturn())).toList();
         PaymentResponse payment = paymentByOrder(order.id()).map(this::paymentResponse).orElse(null);
         return new OrderResponse(order.id(), order.orderNumber(), order.status(), order.currency(),
                 order.paymentMethod(), order.recipient(), order.itemsSubtotalMinor(), order.shippingFeeMinor(),
                 order.discountTotalMinor(), order.grandTotalMinor(), order.buyerNote(), order.placedAt(),
-                order.paidAt(), order.completedAt(), order.cancelledAt(), shops, orderVouchers(order.id()), payment);
+                order.paidAt(), order.completedAt(), order.cancelledAt(), shops, orderVouchers(order.id()), payment,
+                buyerCancellable(order.id()));
     }
 
     private List<AppliedVoucherSnapshot> orderVouchers(UUID orderId) {
@@ -437,6 +449,8 @@ public class OrderRepository {
         return jdbc.query("""
                 select so.id,so.shop_id,so.shop_order_number,so.status,so.items_subtotal_minor,so.shipping_fee_minor,
                        so.discount_total_minor,so.total_minor,
+                       """ + ReceiptConfirmationPolicy.CONFIRMABLE_SQL + """
+                       receipt_confirmable,active_return.id active_return_id,active_return.status active_return_status,
                        -- Người mua đã xác nhận nhận hàng thì hết quyền trả hàng (cùng quy tắc với ReturnService).
                        case when so.buyer_received_confirmed_at is null then so.claim_deadline_at end return_deadline_at,
                        (so.status in ('DELIVERED','COMPLETED','RETURNED')
@@ -447,12 +461,20 @@ public class OrderRepository {
                                         join return_requests rr on rr.id=ri.return_request_id
                                         where ri.order_item_id=oi.id and rr.status not in ('REJECTED','CANCELLED')),0)))
                        returnable
-                from shop_orders so where so.order_id=? order by so.created_at,so.id
+                from shop_orders so
+                left join lateral (
+                    select rr.id,rr.status from return_requests rr where rr.shop_order_id=so.id
+                    and rr.status in """ + ReceiptConfirmationPolicy.OPEN_RETURN_STATUSES_SQL + """
+                    order by rr.created_at desc,rr.id desc limit 1
+                ) active_return on true
+                where so.order_id=? order by so.created_at,so.id
                 """, (rs, row) -> new ShopOrderRow(rs.getObject("id", UUID.class),
                 rs.getObject("shop_id", UUID.class), rs.getString("shop_order_number"), rs.getString("status"),
                 rs.getLong("items_subtotal_minor"), rs.getLong("shipping_fee_minor"),
                 rs.getLong("discount_total_minor"), rs.getLong("total_minor"),
-                nullableInstant(rs, "return_deadline_at"), rs.getBoolean("returnable")), orderId);
+                nullableInstant(rs, "return_deadline_at"), rs.getBoolean("returnable"),
+                rs.getBoolean("receipt_confirmable"), rs.getObject("active_return_id", UUID.class) == null ? null
+                    : new ActiveReturnResponse(rs.getObject("active_return_id", UUID.class), rs.getString("active_return_status"))), orderId);
     }
 
     private List<OrderItemWithShop> orderItems(UUID orderId) {
@@ -575,7 +597,7 @@ public class OrderRepository {
                            long grandTotalMinor, String buyerNote) { }
     public record NewShopOrder(UUID id, UUID orderId, UUID shopId, String shopOrderNumber, String status,
                                long itemsSubtotalMinor, long shippingFeeMinor, long discountTotalMinor,
-                               long totalMinor, UUID buyerId) { }
+                               long totalMinor, UUID buyerId, ShippingPlan shippingPlan) { }
     public record NewOrderItem(UUID id, UUID shopOrderId, UUID orderId, UUID buyerId, UUID shopId,
                                UUID productId, UUID variantId, String sellerSku, String productName,
                                Map<String, String> options, long unitPriceMinor, int quantity,
@@ -593,6 +615,7 @@ public class OrderRepository {
     private record ShopOrderRow(UUID id, UUID shopId, String number, String status,
                                 long itemsSubtotalMinor, long shippingFeeMinor,
                                 long discountTotalMinor, long totalMinor,
-                                Instant returnDeadlineAt, boolean returnable) { }
+                                Instant returnDeadlineAt, boolean returnable,
+                                boolean receiptConfirmable, ActiveReturnResponse activeReturn) { }
     private record OrderItemWithShop(UUID shopOrderId, OrderItemResponse item) { }
 }

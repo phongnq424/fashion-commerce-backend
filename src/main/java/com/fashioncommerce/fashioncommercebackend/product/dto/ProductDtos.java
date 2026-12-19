@@ -33,9 +33,9 @@ public final class ProductDtos {
             @PositiveOrZero @Max(1_000_000_000_000L) long priceMinor,
             @PositiveOrZero Long compareAtPriceMinor,
             @Min(1) @Max(1_000_000) int weightGrams,
-            @Positive Integer lengthMm,
-            @Positive Integer widthMm,
-            @Positive Integer heightMm,
+            @Positive @Max(2000) Integer lengthMm,
+            @Positive @Max(2000) Integer widthMm,
+            @Positive @Max(2000) Integer heightMm,
             @Min(0) int initialStock,
             @Min(0) int reorderPoint) { }
 
@@ -165,9 +165,9 @@ public final class ProductDtos {
             @PositiveOrZero @Max(1_000_000_000_000L) long priceMinor,
             @PositiveOrZero Long compareAtPriceMinor,
             @Min(1) @Max(1_000_000) int weightGrams,
-            @Positive Integer lengthMm,
-            @Positive Integer widthMm,
-            @Positive Integer heightMm,
+            @Positive @Max(2000) Integer lengthMm,
+            @Positive @Max(2000) Integer widthMm,
+            @Positive @Max(2000) Integer heightMm,
             @Min(0) int initialStock,
             @Min(0) int reorderPoint) { }
 
@@ -176,9 +176,9 @@ public final class ProductDtos {
             @Pattern(regexp = ".*\\S.*") @Size(max = 100) String sellerSku,
             @Size(max = 100) String barcode,
             @Min(1) @Max(1_000_000) Integer weightGrams,
-            @Positive Integer lengthMm,
-            @Positive Integer widthMm,
-            @Positive Integer heightMm) {
+            @Positive @Max(2000) Integer lengthMm,
+            @Positive @Max(2000) Integer widthMm,
+            @Positive @Max(2000) Integer heightMm) {
         public boolean empty() {
             return sellerSku == null && barcode == null && weightGrams == null
                     && lengthMm == null && widthMm == null && heightMm == null;
@@ -198,6 +198,44 @@ public final class ProductDtos {
     public record UpdateVariantPricesRequest(
             @NotNull @PositiveOrZero Long expectedVersion,
             @NotEmpty @Size(max = 500) List<@Valid VariantPriceItem> items) { }
+
+    /**
+     * Sửa nhiều SKU trong 1 lần (bảng sửa nhanh). Mỗi dòng chỉ gửi phần đã đổi:
+     * price != null -> đặt cả giá bán lẫn giá gốc (compareAtPriceMinor null = bỏ giá gốc);
+     * sellerSku / kiện hàng null = giữ nguyên; status null = giữ nguyên.
+     */
+    public record VariantPrice(
+            @PositiveOrZero @Max(1_000_000_000_000L) long priceMinor,
+            @PositiveOrZero Long compareAtPriceMinor) { }
+    public record VariantBulkItem(
+            @NotNull UUID variantId,
+            @Valid VariantPrice price,
+            @Pattern(regexp = ".*\\S.*") @Size(max = 100) String sellerSku,
+            @Min(1) @Max(1_000_000) Integer weightGrams,
+            @Positive @Max(2000) Integer lengthMm,
+            @Positive @Max(2000) Integer widthMm,
+            @Positive @Max(2000) Integer heightMm,
+            VariantStatus status) {
+        public boolean hasInfo() {
+            return sellerSku != null || weightGrams != null || lengthMm != null || widthMm != null || heightMm != null;
+        }
+    }
+    public record UpdateVariantsRequest(
+            @NotNull @PositiveOrZero Long expectedVersion,
+            @NotEmpty @Size(max = 500) List<@Valid VariantBulkItem> items) { }
+
+    /**
+     * Đặt tồn kho cho nhiều SKU của 1 sản phẩm trong 1 giao dịch. expectedQuantityOnHand = số tồn người bán
+     * đang nhìn thấy; nếu khác số hiện tại (vd. vừa có đơn giao đi) thì từ chối cả lô để không ghi đè.
+     */
+    public record InventoryBulkItem(
+            @NotNull UUID variantId,
+            @Min(0) int quantityOnHand,
+            @Min(0) Integer expectedQuantityOnHand,
+            @Min(0) Integer reorderPoint) { }
+    public record BulkInventoryRequest(
+            @NotEmpty @Size(max = 500) List<@Valid InventoryBulkItem> items,
+            @Size(max = 500) String note) { }
 
     public record UpdateVariantStatusRequest(
             @NotNull @PositiveOrZero Long expectedVersion,

@@ -107,14 +107,22 @@ public class CodOperationsService {
         return required(collectionId);
     }
 
-    /** System: the carrier reported a COD parcel as delivered, so the carrier holds the cash. */
+    /**
+     * System: the carrier reported a COD parcel as delivered, so the carrier holds the cash.
+     * A simulated carrier (MOCK, GHN_STAGING) moves no real money and sends no remittance statement,
+     * so the system also records the remittance (RECONCILED, no actor) — nobody has anything to reconcile.
+     * A real carrier (MANUAL) stays COLLECTED until platform finance reconciles it.
+     */
     @Transactional(propagation = Propagation.MANDATORY)
-    public void collectedByCarrier(UUID shopOrderId, String reference, Instant occurredAt) {
+    public void collectedByCarrier(UUID shopOrderId, String reference, Instant occurredAt, boolean simulatedCarrier) {
         collections.forUpdateByShopOrder(shopOrderId).ifPresent(state -> {
             if (!Set.of("AWAITING_COLLECTION", "COLLECTION_FAILED").contains(state.status())) return;
             Instant at = occurredAt.isBefore(state.createdAt()) ? state.createdAt() : occurredAt;
             collections.markCollected(state, state.expectedAmountMinor(), reference, null, at,
                     "Carrier delivery event");
+            if (!simulatedCarrier) return;
+            collections.forUpdate(state.id()).ifPresent(collected -> collections.reconcile(collected,
+                    "SIMULATED-REMITTANCE:" + reference, null, at, "Simulated carrier remittance"));
         });
     }
 

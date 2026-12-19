@@ -41,7 +41,7 @@ public class ShippingBookingService {
 
     public List<ShippingModeResponse> modes() {
         return List.of(
-                mode("MOCK", "Hãng vận chuyển giả lập miễn phí; trạng thái do vận hành mô phỏng."),
+                mode("MOCK", "Phí giao hàng mô phỏng theo kiện; không phát sinh giao dịch vận chuyển thật."),
                 mode("GHN_STAGING", "GHN môi trường Staging: dữ liệu giả lập, không phát sinh đơn thật."),
                 mode("MANUAL", "Hãng ngoài hệ thống; chỉ vận hành nền tảng ghi nhận trạng thái."));
     }
@@ -87,7 +87,7 @@ public class ShippingBookingService {
         return new ShipmentStateResponse(record.id(), record.shopOrderId(), record.status(), record.mode(),
                 record.requestState(), record.trackingNumber(), record.lastProviderStatus(),
                 record.lastProviderError(), record.bookingAttempt(), record.providerFeeMinor(),
-                provider == null || provider.sandbox());
+                provider == null || provider.sandbox(), record.parcel());
     }
 
     @PreAuthorize("@shopAuthorization.hasPermission(authentication, #shopId, 'shop.shipping.dispute')")
@@ -118,6 +118,7 @@ public class ShippingBookingService {
             String code = clientOrderCode(baseCode, 1);
             shipments.insertReservation(id, shopOrderId, parcel.carrierCode(), parcel.origin(), parcel.destination(),
                     parcel.declaredShippingFeeMinor(), request.mode(), code);
+            shipments.saveParcel(id, request);
             return new Reservation(id, code, false);
         }
         ShipmentRecord found = existing.get();
@@ -129,6 +130,7 @@ public class ShippingBookingService {
             String code = clientOrderCode(baseCode, attempt);
             shipments.reopenForNewAttempt(found.id(), parcel.carrierCode(), parcel.origin(), parcel.destination(),
                     request.mode(), attempt, code);
+            shipments.saveParcel(found.id(), request);
             shipments.bookingEvent(found.id(), ShippingStatus.REQUESTED, "Booking attempt " + attempt + " requested");
             return new Reservation(found.id(), code, false);
         }
@@ -137,6 +139,10 @@ public class ShippingBookingService {
                     "A shipment already exists for this shop order with another carrier or mode");
         }
         if (found.confirmed()) return new Reservation(found.id(), found.clientOrderCode(), true);
+        if (found.parcel() != null && !found.parcel().equals(request)) {
+            throw new ApiException(HttpStatus.CONFLICT, "SHIPMENT_PARCEL_LOCKED",
+                    "Retry the pending request with the same parcel details");
+        }
         // PENDING or UNCERTAIN: retry with the identical code so the carrier deduplicates.
         shipments.markPending(found.id());
         return new Reservation(found.id(), found.clientOrderCode(), false);
@@ -148,6 +154,11 @@ public class ShippingBookingService {
 
     private ShippingProvider.Parcel parcel(UUID shopId, ShopOrderDetailResponse order, ParcelRequest request) {
         requireReady(order);
+        if (order.shippingPlan() != null && (!order.shippingPlan().mode().equals(request.mode())
+                || !order.shippingPlan().carrierCode().equalsIgnoreCase(request.carrierCode()))) {
+            throw new ApiException(HttpStatus.CONFLICT, "SHIPMENT_PLAN_MISMATCH",
+                    "Use the shipping mode and carrier agreed at checkout");
+        }
         var origin = orders.origin(shopId, request.carrierCode());
         if (origin == null) throw new ApiException(HttpStatus.UNPROCESSABLE_CONTENT,
                 "SHIPPING_PROVIDER_NOT_CONFIGURED", "Carrier is not enabled with an active pickup address for this shop");

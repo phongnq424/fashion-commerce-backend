@@ -135,6 +135,8 @@ class OrderServiceTests {
         OrderResponse result = service.place(buyerId, "checkout-123", request);
 
         assertThat(result.status()).isEqualTo("CONFIRMED");
+        verify(orders).insertShopOrders(argThat(rows -> rows.getFirst().shippingPlan()
+                .equals(snapshot.shops().getFirst().shippingPlan())));
         verify(orders).applyInventory(anyList(), anyMap(), eq(InventoryMode.COMMIT), isNull(), any());
         verify(orders).insertOrderItems(argThat(items -> items.size() == 1
                 && items.getFirst().discountMinor() == 50_000
@@ -154,7 +156,7 @@ class OrderServiceTests {
                 UUID.randomUUID(), "Product", "SKU", Map.of("SIZE", "M"), null, null,
                 100_000, 2, 200_000);
         CheckoutShopSnapshot shop = new CheckoutShopSnapshot(shopId, "Shop", "shop", 200_000,
-                30_000, 50_000, 180_000, List.of(item));
+                30_000, 50_000, 180_000, List.of(item), new ShippingPlan("MOCK", "GHN", 700, 30, 20, 6, 30_000));
         AppliedVoucherSnapshot voucher = new AppliedVoucherSnapshot(UUID.randomUUID(), shopId,
                 "SAVE50", "Save 50k", "ORDER", 50_000);
         RecipientSnapshot recipient = new RecipientSnapshot("Buyer", "0900000000", "Address", null,
@@ -167,7 +169,7 @@ class OrderServiceTests {
     private OrderResponse response(UUID id) {
         return new OrderResponse(id, "ORD-TEST", "CONFIRMED", "VND", PaymentMethod.COD,
                 snapshot().recipient(), 200_000, 30_000, 0, 230_000, "Leave at reception",
-                now, null, null, null, List.of(), List.of(), null);
+                now, null, null, null, List.of(), List.of(), null, true);
     }
 
     private String hash(PlaceOrderRequest request) {

@@ -54,6 +54,20 @@ class ShopServiceTests {
         verify(shops, never()).transferOwner(any(), any(), any());
     }
 
+    @Test void moderationQueueFiltersDraftShops() {
+        when(shops.findAll("DRAFT", 21, 0)).thenReturn(List.of());
+
+        assertThat(service.moderationQueue("draft", 20, 0).items()).isEmpty();
+        verify(shops).findAll("DRAFT", 21, 0);
+    }
+
+    @Test void moderationQueueRejectsUnknownStatus() {
+        assertThatThrownBy(() -> service.moderationQueue("PENDING", 20, 0))
+                .isInstanceOfSatisfying(ApiException.class,
+                        ex -> assertThat(ex.getCode()).isEqualTo("SHOP_STATUS_INVALID"));
+        verify(shops, never()).findAll(any(), anyInt(), anyInt());
+    }
+
     @Test void invitationRejectsLegacyShopRoles() {
         UUID shopId = UUID.randomUUID();
         UUID actorId = UUID.randomUUID();

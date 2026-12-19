@@ -11,17 +11,11 @@ import java.time.temporal.ChronoUnit;
  */
 @Component
 public class MockShippingProvider implements ShippingProvider {
-    static final long BASE_FEE_MINOR = 16_500;
-    static final long PER_STEP_MINOR = 2_500;
-    static final int STEP_GRAM = 500;
-
     @Override public String mode() { return "MOCK"; }
     @Override public boolean sandbox() { return true; }
 
     @Override public Quote quote(Parcel parcel) {
-        int billable = Math.max(parcel.weightGram(), volumetricGram(parcel));
-        long steps = Math.max(0, (billable - 1) / STEP_GRAM);
-        long fee = BASE_FEE_MINOR + steps * PER_STEP_MINOR;
+        long fee = ShippingPricing.fee(parcel.weightGram(), parcel.lengthCm(), parcel.widthCm(), parcel.heightCm());
         return new Quote(mode(), fee, Instant.now().plus(3, ChronoUnit.DAYS).truncatedTo(ChronoUnit.HOURS), true);
     }
 
@@ -38,6 +32,6 @@ public class MockShippingProvider implements ShippingProvider {
     /** Same divisor as GHN converted weight: L x W x H / 5000 in kilograms. */
     static int volumetricGram(Parcel parcel) {
         long cubic = (long) parcel.lengthCm() * parcel.widthCm() * parcel.heightCm();
-        return (int) Math.min(Integer.MAX_VALUE, cubic / 5);
+        return (int) Math.min(Integer.MAX_VALUE, (cubic + 4) / 5);
     }
 }

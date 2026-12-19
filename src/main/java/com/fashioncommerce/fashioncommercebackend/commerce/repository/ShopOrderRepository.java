@@ -71,7 +71,8 @@ public class ShopOrderRepository {
                 select so.id,so.order_id,o.order_number,so.shop_id,so.shop_order_number,so.status,
                        o.buyer_id,o.payment_method,o.currency,o.recipient_snapshot::text,
                        so.items_subtotal_minor,so.shipping_fee_minor,so.discount_total_minor,so.total_minor,
-                       o.buyer_note,so.seller_note,o.placed_at,so.confirmed_at,so.cancelled_at,so.completed_at
+                       o.buyer_note,so.seller_note,o.placed_at,so.confirmed_at,so.cancelled_at,so.completed_at,
+                       so.shipping_plan::text
                 from shop_orders so join orders o on o.id=so.order_id
                 where so.shop_id=? and so.id=?
                 """, this::mapDetailRow, shopId, shopOrderId).stream().findFirst();
@@ -133,6 +134,14 @@ public class ShopOrderRepository {
                 """, (rs, row) -> new ShipmentStateRow(rs.getObject("id", UUID.class),
                 rs.getObject("shop_order_id", UUID.class), rs.getString("status")), shopOrderId)
                 .stream().findFirst();
+    }
+
+    /** A carrier booking is live: confirmed by the carrier and not cancelled since. */
+    public boolean hasActiveShipment(UUID shopOrderId) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("""
+                select exists (select 1 from shipments where shop_order_id=?
+                    and request_state='CONFIRMED' and status<>'CANCELLED')
+                """, Boolean.class, shopOrderId));
     }
 
     public void updateShipment(ShipmentStateRow shipment, String toStatus, String location,
@@ -233,7 +242,8 @@ public class ShopOrderRepository {
                 rs.getLong("items_subtotal_minor"), rs.getLong("shipping_fee_minor"),
                 rs.getLong("discount_total_minor"), rs.getLong("total_minor"), rs.getString("buyer_note"),
                 rs.getString("seller_note"), instant(rs, "placed_at"), nullableInstant(rs, "confirmed_at"),
-                nullableInstant(rs, "cancelled_at"), nullableInstant(rs, "completed_at"));
+                nullableInstant(rs, "cancelled_at"), nullableInstant(rs, "completed_at"),
+                rs.getString("shipping_plan") == null ? null : map(rs.getString("shipping_plan"), ShippingPlan.class));
     }
 
     private ShipmentRow mapShipment(ResultSet rs, int row) throws SQLException {
@@ -398,12 +408,12 @@ public class ShopOrderRepository {
             String status, UUID buyerId, PaymentMethod paymentMethod, String currency,
             RecipientSnapshot recipient, long itemsSubtotalMinor, long shippingFeeMinor,
             long discountTotalMinor, long totalMinor, String buyerNote, String sellerNote,
-            Instant placedAt, Instant confirmedAt, Instant cancelledAt, Instant completedAt) {
+            Instant placedAt, Instant confirmedAt, Instant cancelledAt, Instant completedAt, ShippingPlan shippingPlan) {
         ShopOrderDetailResponse response(List<OrderItemResponse> items, ShipmentResponse shipment) {
             return new ShopOrderDetailResponse(id, orderId, orderNumber, shopId, shopOrderNumber, status,
                     buyerId, paymentMethod, currency, recipient, itemsSubtotalMinor, shippingFeeMinor,
                     discountTotalMinor, totalMinor, buyerNote, sellerNote, placedAt, confirmedAt,
-                    cancelledAt, completedAt, items, shipment);
+                    cancelledAt, completedAt, items, shipment, shippingPlan);
         }
     }
     private record ShipmentRow(

@@ -107,7 +107,7 @@ public class OrderService {
                     automatic && shopSettings.getOrDefault(shop.shopId(), new CheckoutShopSettings(true, false))
                             .autoAcceptOrders() ? "PROCESSING" : preparation.shopOrderStatus(),
                     shop.itemsSubtotalMinor(), shop.shippingFeeMinor(), shop.discountMinor(),
-                    shop.totalMinor(), buyerId));
+                    shop.totalMinor(), buyerId, shop.shippingPlan()));
         }
         orders.insertShopOrders(shopOrders);
 
@@ -178,8 +178,7 @@ public class OrderService {
     public OrderResponse cancel(UUID buyerId, UUID orderId, CancelOrderRequest request) {
         OrderRow order = orders.orderForUpdate(buyerId, orderId).orElseThrow(OrderService::orderNotFound);
         if ("CANCELLED".equals(order.status())) return requiredOrder(buyerId, orderId);
-        if (!Set.of("PENDING_PAYMENT", "CONFIRMED").contains(order.status())
-                || !orders.allShopOrdersCancellable(orderId)) {
+        if (!orders.buyerCancellable(orderId)) {
             throw new ApiException(HttpStatus.CONFLICT, "ORDER_NOT_CANCELLABLE",
                     "The order can no longer be cancelled");
         }

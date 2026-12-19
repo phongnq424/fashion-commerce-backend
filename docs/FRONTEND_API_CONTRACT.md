@@ -770,6 +770,14 @@ interface InventoryRequest {
 Mọi mutation metadata/SKU/image/publish phải dùng `ProductResponse.version` mới nhất. Version cũ trả
 `409 PRODUCT_VERSION_CONFLICT`. Inventory có lock/version riêng nên `InventoryRequest` không cần product version.
 
+Size/colour values use `POST /shops/{shopId}/products/{productId}/options/{SIZE|COLOR}/values`
+with `{ expectedVersion, code?, label, hexColor? }`. If the group does not exist, its first value is
+assigned to every existing SKU in the same transaction, preserving SKU IDs, prices, stock and old order
+snapshots. Later values only extend the choices; create SKUs for their combinations through the variant API.
+Rename with `PATCH .../values/{valueId}`; passing the current `code` keeps SKU selections and image links stable.
+Delete unused values with `DELETE .../values/{valueId}?expectedVersion=N`. Used values and the final value
+of a persisted group cannot be deleted. Create/edit forms share size tags, the colour palette and custom colours.
+
 ```ts
 interface VariantResponse {
   id: string; sellerSku: string; barcode: string | null; selections: Record<string, string>;
@@ -996,6 +1004,7 @@ Lỗi riêng: `404 CHECKOUT_ADDRESS_NOT_FOUND`, `409 CART_VERSION_CONFLICT`,
 | GET | `/orders?limit=20&offset=0` | - | `200 SliceResponse<OrderSummaryResponse>` |
 | GET | `/orders/{orderId}` | - | `200 OrderResponse` |
 | POST | `/orders/{orderId}/cancel` | `CancelOrderRequest` hoặc body rỗng | `200 OrderResponse` |
+| POST | `/orders/{orderId}/shop-orders/{shopOrderId}/confirm-received` | Body rỗng | `200 OrderResponse` |
 | GET | `/payments/{paymentId}` | - | `200 PaymentResponse` |
 
 `POST /orders` bắt buộc gửi header `Idempotency-Key`. Key dài 8–128 ký tự và chỉ gồm chữ, số,
@@ -1035,6 +1044,27 @@ khi provider client và xác minh callback được phát triển; backend khôn
 Khi đặt COD thành công, backend khóa tồn kho theo thứ tự SKU, kiểm tra lại giá/trạng thái/tồn, trừ tồn thực tế,
 tạo movement `SALE`, payment intent `AWAITING_COLLECTION`, consume checkout snapshot và xóa các dòng đã mua khỏi
 cart trong cùng transaction. Hủy đơn trước khi shop xử lý sẽ hoàn tồn và tạo movement `RETURN_IN`.
+
+Buyer chỉ hủy được khi đơn tổng ở `PENDING_PAYMENT`/`CONFIRMED` và mọi đơn shop đều còn ở `PENDING_PAYMENT`,
+`PENDING_CONFIRMATION` hoặc `CANCELLED` (chưa shop nào nhận đơn); ngoài ra trả `409 ORDER_NOT_CANCELLABLE`.
+`OrderResponse` và `OrderSummaryResponse` có trường `cancellable: boolean` tính theo đúng luật này; frontend dùng
+trường này để hiện nút hủy, không tự suy từ `status`.
+
+Mỗi phần tử `OrderResponse.shops[]` còn có:
+
+```ts
+receiptConfirmable: boolean;
+activeReturn: { id: string; status: "REQUESTED" | "APPROVED" | "RETURNING" | "RECEIVED" } | null;
+```
+
+Frontend chỉ hiện **Đã nhận được hàng** khi `receiptConfirmable === true`. BE tính cờ này theo cùng luật
+với API xác nhận: đã giao, người mua chưa xác nhận, không có yêu cầu trả hàng đang mở hoặc tranh chấp
+vận chuyển đang mở. Yêu cầu vừa gửi ở `REQUESTED` đã chặn xác nhận, không đợi shop duyệt.
+Khi có `activeReturn`, trang đơn hàng hiện trạng thái xử lý và link `/account/returns/{activeReturn.id}`.
+Yêu cầu bị từ chối hoặc khách hủy không còn là yêu cầu mở; BE đánh giá lại quyền xác nhận theo trạng thái đơn.
+API vẫn kiểm tra lại sau khi khóa đơn; nếu một yêu cầu trả hàng xuất hiện từ tab khác thì trả
+`409 RETURN_IN_PROGRESS`, giữ nguyên đơn và yêu cầu trả hàng. Frontend làm mới đơn khi quay lại tab và trước
+khi gửi xác nhận. Các trường này được tính khi đọc dữ liệu, không cần migration mới.
 
 ## 13. Seller order fulfillment
 
@@ -1123,7 +1153,8 @@ interface ShipmentResponse {
 `buyerNote`, `sellerNote`, các mốc thời gian, `items: OrderItemResponse[]` và `shipment: ShipmentResponse | null`.
 
 Luồng đơn shop bình thường là `PENDING_CONFIRMATION -> PROCESSING -> READY_TO_SHIP -> SHIPPED -> COMPLETED`.
-Seller chỉ được hủy ở ba trạng thái đầu; backend hoàn tồn kho và đồng bộ lại tổng tiền/payment intent của đơn tổng.
+Seller chỉ được hủy ở ba trạng thái đầu, và không hủy được khi đơn đã có vận đơn được hãng xác nhận
+(`requestState=CONFIRMED`, vận đơn chưa `CANCELLED`) — cả hai trường hợp trả `409 SHOP_ORDER_NOT_CANCELLABLE`; backend hoàn tồn kho và đồng bộ lại tổng tiền/payment intent của đơn tổng.
 `dispatch` chỉ chấp nhận provider đã được shop bật và có pickup address active. Đây là bàn giao thủ công, không gọi
 API hãng vận chuyển.
 

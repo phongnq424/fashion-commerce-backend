@@ -41,6 +41,7 @@ public class CommerceRepository {
         return jdbc.query("""
                 select ci.id,ci.cart_id,ci.variant_id,ci.quantity,ci.selected,
                        v.product_id,v.shop_id,v.seller_sku,v.price_minor,v.compare_at_price_minor,
+                       v.weight_grams,v.length_mm,v.width_mm,v.height_mm,
                        v.status variant_status,p.name product_name,p.slug product_slug,p.status product_status,
                        s.name shop_name,s.slug shop_slug,s.status shop_status,
                        coalesce(ss.default_shipping_fee_minor,30000) default_shipping_fee_minor,
@@ -68,6 +69,16 @@ public class CommerceRepository {
                 -- nên shop có sản phẩm thêm gần nhất cũng nằm trên.
                 order by ci.created_at desc,ci.id
                 """, this::mapItem, cartId);
+    }
+
+    public Optional<String> shippingCarrier(UUID shopId) {
+        return jdbc.queryForList("""
+                select sp.code from shop_shipping_configs c
+                join shipping_providers sp on sp.id=c.provider_id
+                join shop_pickup_addresses a on a.id=c.pickup_address_id and a.shop_id=c.shop_id
+                where c.shop_id=? and c.is_enabled and sp.is_active and a.is_active
+                order by sp.code limit 1
+                """, String.class, shopId).stream().findFirst();
     }
 
     public Optional<VariantSaleRow> variantForCart(UUID variantId) {
@@ -262,7 +273,9 @@ public class CommerceRepository {
                 rs.getString("product_slug"), rs.getString("seller_sku"), parseOptions(rs.getString("options_json")),
                 rs.getString("image_key"), rs.getLong("price_minor"), nullableLong(rs, "compare_at_price_minor"),
                 rs.getInt("quantity"), rs.getBoolean("selected"), rs.getInt("available_quantity"),
-                rs.getString("variant_status"), rs.getString("product_status"), rs.getString("shop_status"));
+                rs.getString("variant_status"), rs.getString("product_status"), rs.getString("shop_status"),
+                rs.getInt("weight_grams"), (Integer) rs.getObject("length_mm"),
+                (Integer) rs.getObject("width_mm"), (Integer) rs.getObject("height_mm"));
     }
 
     private AddressRow mapAddress(ResultSet rs, int row) throws SQLException {
@@ -332,7 +345,17 @@ public class CommerceRepository {
             String shopName, String shopSlug, long defaultShippingFeeMinor,
             String productName, String productSlug, String sellerSku, Map<String, String> options,
             String imageKey, long priceMinor, Long compareAtPriceMinor, int quantity, boolean selected,
-            int availableQuantity, String variantStatus, String productStatus, String shopStatus) {
+            int availableQuantity, String variantStatus, String productStatus, String shopStatus,
+            int weightGrams, Integer lengthMm, Integer widthMm, Integer heightMm) {
+        public CartItemRow(UUID id, UUID cartId, UUID variantId, UUID productId, UUID shopId,
+                String shopName, String shopSlug, long defaultShippingFeeMinor, String productName,
+                String productSlug, String sellerSku, Map<String, String> options, String imageKey,
+                long priceMinor, Long compareAtPriceMinor, int quantity, boolean selected, int availableQuantity,
+                String variantStatus, String productStatus, String shopStatus) {
+            this(id, cartId, variantId, productId, shopId, shopName, shopSlug, defaultShippingFeeMinor,
+                    productName, productSlug, sellerSku, options, imageKey, priceMinor, compareAtPriceMinor,
+                    quantity, selected, availableQuantity, variantStatus, productStatus, shopStatus, 300, null, null, null);
+        }
         public boolean sellable() {
             return "ACTIVE".equals(variantStatus) && "ACTIVE".equals(productStatus) && "ACTIVE".equals(shopStatus);
         }

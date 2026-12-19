@@ -72,6 +72,17 @@ class ShopOrderServiceTests {
     }
 
     @Test
+    void sellerCannotCancelOnceCarrierBookingIsConfirmed() {
+        when(shopOrders.forUpdate(shopId, shopOrderId)).thenReturn(Optional.of(state("READY_TO_SHIP")));
+        when(shopOrders.hasActiveShipment(shopOrderId)).thenReturn(true);
+        assertThatThrownBy(() -> service.cancel(actor, shopId, shopOrderId, new CancelShopOrderRequest("Changed mind")))
+                .isInstanceOfSatisfying(ApiException.class,
+                        ex -> assertThat(ex.getCode()).isEqualTo("SHOP_ORDER_NOT_CANCELLABLE"));
+        verify(orders, never()).releaseInventoryForCancellation(any(), any());
+        verify(shopOrders, never()).transition(any(), any(), any(), any());
+    }
+
+    @Test
     void sellerCannotConfirmBeforeVerifiedOnlinePayment() {
         when(shopOrders.forUpdate(shopId,shopOrderId)).thenReturn(Optional.of(state("PENDING_CONFIRMATION")));
         when(orders.paymentBlocksShop(orderId)).thenReturn(true);

@@ -20,7 +20,7 @@ import java.util.*;
 @Service
 public class ShopFinanceService {
     private static final ZoneId REPORT_ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
-    private static final Set<String> ENTRY_TYPES = Set.of("SALE_CREDIT", "PLATFORM_FEE", "REFUND_DEBIT",
+    private static final Set<String> ENTRY_TYPES = Set.of("SALE_CREDIT", "PLATFORM_FEE", "SHIPPING_FEE", "REFUND_DEBIT",
             "FEE_REVERSAL", "PAYOUT_RESERVED", "PAYOUT_RELEASED", "PAYOUT_PAID");
     private static final Set<String> PAYOUT_STATUSES = Set.of("REQUESTED", "APPROVED", "REJECTED", "PAID", "CANCELLED");
     private final ShopFinanceRepository finances;

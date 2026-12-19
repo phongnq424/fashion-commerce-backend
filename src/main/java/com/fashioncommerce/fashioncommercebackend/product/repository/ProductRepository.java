@@ -507,6 +507,25 @@ public class ProductRepository {
                 valueId);
     }
 
+    /** Called while the product is locked; existing SKUs all receive the first value of the new axis. */
+    public void insertOptionWithDefault(UUID productId, String type, String code, String label, String hexColor) {
+        UUID optionId = UUID.randomUUID();
+        UUID valueId = UUID.randomUUID();
+        jdbc.update("""
+                insert into product_options (id,product_id,option_type,display_name,sort_order)
+                values (?,?,?,?,?)
+                """, optionId, productId, type, "SIZE".equals(type) ? "Kích cỡ" : "Màu sắc", "SIZE".equals(type) ? 0 : 1);
+        jdbc.update("""
+                insert into product_option_values (id,option_id,product_id,code,label,hex_color,sort_order)
+                values (?,?,?,?,?,?,0)
+                """, valueId, optionId, productId, normalize(code), clean(label), nullable(hexColor));
+        jdbc.update("""
+                insert into variant_option_values (variant_id,product_id,option_id,value_id)
+                select id,product_id,?,? from product_variants where product_id=?
+                """, optionId, valueId, productId);
+        jdbc.update(SIGNATURE_REFRESH + " where v.product_id=?", productId);
+    }
+
     public int variantsUsingValue(UUID valueId) {
         return Objects.requireNonNull(jdbc.queryForObject(
                 "select count(*) from variant_option_values where value_id=?", Integer.class, valueId));

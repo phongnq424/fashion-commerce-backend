@@ -25,6 +25,10 @@ class AppliedMigrationChecksumTests {
         assertChecksum("V35__vietqr_payment_lifecycle.sql", 209406889);
     }
 
+    @Test void appliedCheckoutShippingV37RemainsUnchanged() throws Exception {
+        assertChecksum("V37__checkout_shipping_plan.sql", 1395377300);
+    }
+
     private static void assertChecksum(String file, int expected) throws Exception {
         CRC32 checksum = new CRC32();
         for (String line : Files.readAllLines(Path.of("src/main/resources/db/migration", file), StandardCharsets.UTF_8)) {

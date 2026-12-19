@@ -12,6 +12,7 @@ import com.fashioncommerce.fashioncommercebackend.product.repository.ProductRepo
 import com.fashioncommerce.fashioncommercebackend.product.repository.ProductRepository.CatalogEntry;
 import com.fashioncommerce.fashioncommercebackend.product.repository.ProductRepository.CatalogFilter;
 import com.fashioncommerce.fashioncommercebackend.product.repository.ProductRepository.ImageRow;
+import com.fashioncommerce.fashioncommercebackend.product.repository.ProductRepository.InventoryRow;
 import com.fashioncommerce.fashioncommercebackend.product.repository.ProductRepository.OptionSelection;
 import com.fashioncommerce.fashioncommercebackend.product.repository.ProductRepository.OptionValueRow;
 import com.fashioncommerce.fashioncommercebackend.product.repository.ProductRepository.ProductRow;
@@ -166,7 +167,7 @@ public class ProductService {
 
     // =====================================================================
     // SIZE / MÀU SAU KHI TẠO SẢN PHẨM
-    //  - Thêm giá trị vào trục đã có (SIZE/COLOR). Không thêm trục mới vì SKU cũ sẽ thiếu lựa chọn.
+    //  - Thêm SIZE/COLOR còn thiếu: gán giá trị đầu tiên cho SKU hiện có, giữ nguyên ID và tồn kho.
     //  - Sửa tên/mã: áp dụng cho mọi SKU dùng giá trị đó; đơn cũ giữ bản chụp options_snapshot.
     //  - Xoá: chỉ khi không SKU nào dùng và trục còn ít nhất 1 giá trị khác.
     //  - Đổi size/màu của 1 SKU: chỉ khi SKU chưa từng nằm trong đơn và không có hàng đang giữ.
@@ -177,13 +178,20 @@ public class ProductService {
     public ProductResponse addOptionValue(UUID actorId, UUID shopId, UUID productId, String optionType,
                                           AddOptionValueRequest request) {
         editable(shopId, productId, request.expectedVersion());
-        UUID optionId = requiredOption(productId, optionType);
-        List<OptionValueRow> values = products.optionValues(optionId);
-        if (values.size() >= 100) throw conflict("PRODUCT_OPTION_VALUE_LIMIT", "An option may have at most 100 values");
+        String type = normalize(optionType);
+        if (!Set.of("SIZE", "COLOR").contains(type)) throw bad("PRODUCT_OPTION_TYPE_INVALID", "Only SIZE and COLOR are supported");
         String code = optionCode(request.code(), request.label());
-        requireUniqueValue(values, null, code, request.label());
-        products.insertOptionValue(optionId, productId, code, request.label(), colorHex(optionType, request.hexColor()),
-                request.sortOrder() == null ? values.size() : request.sortOrder());
+        String hex = colorHex(type, request.hexColor());
+        var optionId = products.optionId(productId, type);
+        if (optionId.isEmpty()) {
+            products.insertOptionWithDefault(productId, type, code, request.label(), hex);
+        } else {
+            List<OptionValueRow> values = products.optionValues(optionId.get());
+            if (values.size() >= 100) throw conflict("PRODUCT_OPTION_VALUE_LIMIT", "An option may have at most 100 values");
+            requireUniqueValue(values, null, code, request.label());
+            products.insertOptionValue(optionId.get(), productId, code, request.label(), hex,
+                    request.sortOrder() == null ? values.size() : request.sortOrder());
+        }
         advanceVersion(productId, request.expectedVersion());
         audit.record(actorId, shopId, "PRODUCT_OPTION_VALUE_ADDED", "PRODUCT", productId,
                 Map.of("option", normalize(optionType), "code", code));
@@ -304,6 +312,79 @@ public class ProductService {
         advanceVersion(productId, request.expectedVersion());
         audit.record(actorId, shopId, "PRODUCT_VARIANT_PRICES_UPDATED", "PRODUCT", productId,
                 Map.of("variantCount", request.items().size()));
+        return products.response(productId);
+    }
+
+    /** Bảng sửa nhanh: giá, mã SKU, kiện hàng, bật/tắt của nhiều SKU — kiểm tra cả lô rồi mới ghi, tăng version 1 lần. */
+    @Transactional
+    @PreAuthorize("@shopAuthorization.hasPermission(authentication, #shopId, 'shop.product.update')")
+    public ProductResponse updateVariants(UUID actorId, UUID shopId, UUID productId, UpdateVariantsRequest request) {
+        ProductRow product = editable(shopId, productId, request.expectedVersion());
+        Set<UUID> ids = new HashSet<>();
+        Map<UUID, VariantRow> before = new HashMap<>();
+        int activeDelta = 0;
+        for (VariantBulkItem item : request.items()) {
+            if (!ids.add(item.variantId())) throw bad("PRODUCT_VARIANT_DUPLICATED", "Duplicate SKU");
+            VariantRow variant = requiredVariant(productId, item.variantId());
+            before.put(item.variantId(), variant);
+            if (item.price() != null) validatePrice(item.price().priceMinor(), item.price().compareAtPriceMinor());
+            if (item.status() != null && !item.status().name().equals(variant.status())) {
+                activeDelta += item.status() == VariantStatus.ACTIVE ? 1 : -1;
+            }
+        }
+        if (activeDelta < 0 && "ACTIVE".equals(product.status())
+                && products.activeVariantCount(productId) + activeDelta < 1) {
+            throw conflict("PRODUCT_LAST_ACTIVE_VARIANT", "An active product needs at least one active SKU");
+        }
+        for (VariantBulkItem item : request.items()) {
+            if (item.price() != null) {
+                products.updateVariantPrice(item.variantId(), new UpdateVariantPriceRequest(request.expectedVersion(),
+                        item.price().priceMinor(), item.price().compareAtPriceMinor()));
+            }
+            if (item.hasInfo()) {
+                products.updateVariant(item.variantId(), new UpdateVariantRequest(request.expectedVersion(),
+                        item.sellerSku(), null, item.weightGrams(), item.lengthMm(), item.widthMm(), item.heightMm()));
+            }
+            if (item.status() != null && !item.status().name().equals(before.get(item.variantId()).status())) {
+                products.updateVariantStatus(item.variantId(), item.status());
+            }
+        }
+        advanceVersion(productId, request.expectedVersion());
+        audit.record(actorId, shopId, "PRODUCT_VARIANTS_UPDATED", "PRODUCT", productId,
+                Map.of("variantCount", request.items().size()));
+        return products.response(productId);
+    }
+
+    /** Đặt tồn kho nhiều SKU của 1 sản phẩm: khoá theo thứ tự id (tránh deadlock), kiểm tra cả lô rồi mới ghi. */
+    @Transactional
+    @PreAuthorize("@shopAuthorization.hasPermission(authentication, #shopId, 'shop.inventory.adjust')")
+    public ProductResponse setInventories(UUID actorId, UUID shopId, UUID productId, BulkInventoryRequest request) {
+        List<InventoryBulkItem> items = request.items().stream()
+                .sorted(Comparator.comparing(InventoryBulkItem::variantId)).toList();
+        Set<UUID> ids = new HashSet<>();
+        List<InventoryRow> rows = new ArrayList<>();
+        for (InventoryBulkItem item : items) {
+            if (!ids.add(item.variantId())) throw bad("PRODUCT_VARIANT_DUPLICATED", "Duplicate SKU");
+            InventoryRow row = products.inventoryForUpdate(item.variantId(), shopId)
+                    .filter(found -> found.productId().equals(productId))
+                    .orElseThrow(ProductService::variantNotFound);
+            if (item.expectedQuantityOnHand() != null && item.expectedQuantityOnHand() != row.onHand()) {
+                throw conflict("INVENTORY_CHANGED", "Stock changed since it was loaded");
+            }
+            if (item.quantityOnHand() < row.reserved()) {
+                throw conflict("INVENTORY_BELOW_RESERVED", "On-hand quantity cannot be lower than reserved quantity");
+            }
+            rows.add(row);
+        }
+        for (int i = 0; i < items.size(); i++) {
+            InventoryBulkItem item = items.get(i);
+            InventoryRow row = rows.get(i);
+            int reorder = item.reorderPoint() == null ? row.reorderPoint() : item.reorderPoint();
+            if (item.quantityOnHand() == row.onHand() && reorder == row.reorderPoint()) continue;
+            products.setInventory(actorId, shopId, row, new InventoryRequest(item.quantityOnHand(), reorder, request.note()));
+            audit.record(actorId, shopId, "INVENTORY_ADJUSTED", "PRODUCT_VARIANT", row.variantId(),
+                    Map.of("from", row.onHand(), "to", item.quantityOnHand()));
+        }
         return products.response(productId);
     }
 

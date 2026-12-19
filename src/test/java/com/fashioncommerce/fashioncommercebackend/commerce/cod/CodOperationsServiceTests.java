@@ -119,14 +119,31 @@ class CodOperationsServiceTests {
     }
 
     @Test
-    void carrierDeliveryMarksCodCollectedBySystemWithoutActor() {
+    void realCarrierDeliveryMarksCodCollectedBySystemAndLeavesReconciliationToFinance() {
         CodCollectionState state = state("AWAITING_COLLECTION", "DELIVERED", null, null, null);
         when(collections.forUpdateByShopOrder(shopOrderId)).thenReturn(Optional.of(state));
         Instant at = Instant.now();
 
-        service.collectedByCarrier(shopOrderId, "MOCK:MOCK-FC1", at);
+        service.collectedByCarrier(shopOrderId, "MANUAL:VN123", at, false);
 
-        verify(collections).markCollected(state, 230_000L, "MOCK:MOCK-FC1", null, at, "Carrier delivery event");
+        verify(collections).markCollected(state, 230_000L, "MANUAL:VN123", null, at, "Carrier delivery event");
+        verify(collections, never()).reconcile(any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void simulatedCarrierDeliveryAlsoRecordsTheRemittanceWithoutActor() {
+        CodCollectionState awaiting = state("AWAITING_COLLECTION", "DELIVERED", null, null, null);
+        CodCollectionState collected = state("COLLECTED", "DELIVERED", 230_000L, "MOCK:MOCK-FC1", null);
+        when(collections.forUpdateByShopOrder(shopOrderId)).thenReturn(Optional.of(awaiting));
+        when(collections.forUpdate(collectionId)).thenReturn(Optional.of(collected));
+        Instant at = Instant.now();
+
+        service.collectedByCarrier(shopOrderId, "MOCK:MOCK-FC1", at, true);
+
+        var order = inOrder(collections);
+        order.verify(collections).markCollected(awaiting, 230_000L, "MOCK:MOCK-FC1", null, at, "Carrier delivery event");
+        order.verify(collections).reconcile(collected, "SIMULATED-REMITTANCE:MOCK:MOCK-FC1", null, at,
+                "Simulated carrier remittance");
     }
 
     @Test
@@ -134,9 +151,10 @@ class CodOperationsServiceTests {
         when(collections.forUpdateByShopOrder(shopOrderId)).thenReturn(Optional.of(
                 state("RECONCILED", "COMPLETED", 230_000L, "MOCK:1", "REC-1")));
 
-        service.collectedByCarrier(shopOrderId, "MOCK:1", Instant.now());
+        service.collectedByCarrier(shopOrderId, "MOCK:1", Instant.now(), true);
 
         verify(collections, never()).markCollected(any(), anyLong(), anyString(), any(), any(), any());
+        verify(collections, never()).reconcile(any(), any(), any(), any(), any());
     }
 
     @Test

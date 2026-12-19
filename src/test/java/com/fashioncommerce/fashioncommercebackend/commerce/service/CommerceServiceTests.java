@@ -35,6 +35,7 @@ class CommerceServiceTests {
         });
         when(vouchers.quote(eq(buyerId), anyList(), any())).thenAnswer(invocation ->
                 new VoucherQuote(invocation.getArgument(1), List.of(), 0));
+        when(commerce.shippingCarrier(any())).thenReturn(Optional.of("GHN"));
         service = new CommerceService(commerce, assetUrls, vouchers);
     }
 
@@ -99,7 +100,7 @@ class CommerceServiceTests {
         when(commerce.cartItems(cartId)).thenReturn(List.of(first, second));
         UUID snapshotId = UUID.randomUUID();
         when(commerce.createCheckoutSnapshot(eq(buyerId), eq(cartId), eq(4L), any(), anyList(),
-                eq(List.of()), eq(320_000L), eq(30_000L), eq(0L), eq(350_000L), any())).thenReturn(snapshotId);
+                eq(List.of()), eq(320_000L), eq(21_500L), eq(0L), eq(341_500L), any())).thenReturn(snapshotId);
 
         CheckoutPreviewResponse result = service.checkoutPreview(buyerId,
                 new CheckoutPreviewRequest(4L, address.id(), Map.of(
@@ -108,9 +109,24 @@ class CommerceServiceTests {
         assertThat(result.readyForOrder()).isTrue();
         assertThat(result.snapshotId()).isEqualTo(snapshotId);
         assertThat(result.itemsSubtotalMinor()).isEqualTo(320_000);
-        assertThat(result.shippingFeeMinor()).isEqualTo(30_000);
+        assertThat(result.shippingFeeMinor()).isEqualTo(21_500);
+        assertThat(result.shops().getFirst().shippingPlan().weightGram()).isEqualTo(1_000);
+        assertThat(result.shops().getFirst().shippingPlan().mode()).isEqualTo("MOCK");
         assertThat(result.shops()).singleElement().satisfies(shop -> assertThat(shop.items()).hasSize(2));
         verify(commerce).expireReadySnapshots(buyerId);
+    }
+
+    @Test
+    void shippingIsConsolidatedPerShopRatherThanAcrossUnrelatedSellers() {
+        AddressRow address = address();
+        when(commerce.cartForUpdate(buyerId)).thenReturn(Optional.of(new CartRow(cartId, buyerId, 4, now, now)));
+        when(commerce.address(buyerId, address.id())).thenReturn(Optional.of(address));
+        when(commerce.cartItems(cartId)).thenReturn(List.of(item(UUID.randomUUID(), 1, 10, 120_000),
+                item(UUID.randomUUID(), 1, 10, 80_000)));
+        var result = service.checkoutPreview(buyerId, new CheckoutPreviewRequest(4L, address.id(), Map.of(), List.of()));
+        assertThat(result.shops()).hasSize(2);
+        assertThat(result.shippingFeeMinor()).isEqualTo(33_000);
+        assertThat(result.shops()).allSatisfy(shop -> assertThat(shop.shippingPlan().weightGram()).isEqualTo(400));
     }
 
     @Test

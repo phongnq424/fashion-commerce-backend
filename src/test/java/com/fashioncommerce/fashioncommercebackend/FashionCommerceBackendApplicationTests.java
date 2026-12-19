@@ -487,7 +487,7 @@ class FashionCommerceBackendApplicationTests {
 
     @Test void deliveryCodReconciliationCompletionAndSettlementAreSeparatedEndToEnd() {
         CodFlow flow = packedCodOrder();
-        UserResponse buyer = flow.buyer(), staff = flow.staff(), operator = flow.operator(), financeUser = flow.finance();
+        UserResponse buyer = flow.buyer(), staff = flow.staff(), operator = flow.operator();
         UUID shopId = flow.shopId(), shopOrderId = flow.shopOrderId();
         var order = new Object() { UUID id() { return flow.orderId(); } };
         long entriesBefore = jdbc.queryForObject("select count(*) from shop_finance_entries where shop_id=?", Long.class, shopId);
@@ -520,16 +520,15 @@ class FashionCommerceBackendApplicationTests {
                 new com.fashioncommerce.fashioncommercebackend.commerce.shipping.ShippingDtos.SimulateEventRequest(
                         "delivered", "evt-delivered", null, null)));
         assertThat(jdbc.queryForObject("select status from shop_orders where id=?", String.class, shopOrderId)).isEqualTo("DELIVERED");
-        assertThat(jdbc.queryForObject("select status from cod_collections where id=?", String.class, codId)).isEqualTo("COLLECTED");
+        // A simulated carrier moves no real cash: the system records both collection and remittance
+        // (no actor), so nobody reconciles by hand. This alone still pays nobody.
+        assertThat(jdbc.queryForObject("select status from cod_collections where id=?", String.class, codId)).isEqualTo("RECONCILED");
+        assertThat(jdbc.queryForObject("select reconciled_by is null and reconciliation_reference like 'SIMULATED-REMITTANCE:MOCK:%' from cod_collections where id=?",
+                Boolean.class, codId)).isTrue();
         assertThat(jdbc.queryForObject("select count(*) from shipping_event_inbox where shipment_id=?", Long.class, shipmentId)).isEqualTo(2);
         assertThatThrownBy(() -> as(operator, () -> codOperations.reconcile(operator.id(), codId,
                 new com.fashioncommerce.fashioncommercebackend.commerce.cod.CodPaymentDtos.ReconcileCodCollectionRequest("X", null, null))))
                 .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
-
-        // Finance reconciles; this alone pays nobody.
-        as(financeUser, () -> codOperations.reconcile(financeUser.id(), codId,
-                new com.fashioncommerce.fashioncommercebackend.commerce.cod.CodPaymentDtos.ReconcileCodCollectionRequest(
-                        "SANDBOX-STATEMENT-1", null, "Mock statement")));
         assertThat(settlementReleases.runOnce().released()).isZero();
 
         // Buyer confirms receipt: completion is separate from delivery and closes the claim window.
@@ -559,10 +558,9 @@ class FashionCommerceBackendApplicationTests {
                     new com.fashioncommerce.fashioncommercebackend.commerce.shipping.ShippingDtos.SimulateEventRequest(
                             status, null, null, null)));
         }
-        UUID codId = jdbc.queryForObject("select id from cod_collections where shop_order_id=?", UUID.class, flow.shopOrderId());
-        as(flow.finance(), () -> codOperations.reconcile(flow.finance().id(), codId,
-                new com.fashioncommerce.fashioncommercebackend.commerce.cod.CodPaymentDtos.ReconcileCodCollectionRequest(
-                        "SANDBOX-2", null, null)));
+        // Simulated delivery already recorded the COD remittance; no manual reconciliation step.
+        assertThat(jdbc.queryForObject("select status from cod_collections where shop_order_id=?", String.class,
+                flow.shopOrderId())).isEqualTo("RECONCILED");
         // Inside the 7-day window nothing completes or releases.
         assertThat(settlementReleases.runOnce()).isEqualTo(
                 new com.fashioncommerce.fashioncommercebackend.finance.settlement.SettlementReleaseService.RunResult(0, 0, 0));

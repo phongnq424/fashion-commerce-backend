@@ -143,6 +143,46 @@ class ShippingBookingServiceTests {
                 .containsExactly("MOCK", "GHN_STAGING", "MANUAL");
     }
 
+    @Test
+    void newOrderKeepsCheckoutCarrierAndBuyerTotalWhenSellerChangesPackage() {
+        var old = detail("READY_TO_SHIP");
+        var plan = ShippingPricing.estimate("GHN", List.of(new ShippingPricing.Item(1, 300, 300, 200, 30)));
+        var order = new ShopOrderDetailResponse(old.id(), old.orderId(), old.orderNumber(), old.shopId(),
+                old.shopOrderNumber(), old.status(), old.buyerId(), old.paymentMethod(), old.currency(),
+                old.recipient(), old.itemsSubtotalMinor(), old.shippingFeeMinor(), old.discountTotalMinor(),
+                old.totalMinor(), old.buyerNote(), old.sellerNote(), old.placedAt(), old.confirmedAt(),
+                old.cancelledAt(), old.completedAt(), old.items(), old.shipment(), plan);
+        when(orders.detail(shopId, shopOrderId)).thenReturn(Optional.of(order));
+        assertThatThrownBy(() -> service.quote(shopId, shopOrderId, request("GHN_STAGING")))
+                .isInstanceOfSatisfying(ApiException.class,
+                        ex -> assertThat(ex.getCode()).isEqualTo("SHIPMENT_PLAN_MISMATCH"));
+        var sameParcel = new ParcelRequest(plan.carrierCode(), plan.mode(), plan.weightGram(),
+                plan.lengthCm(), plan.widthCm(), plan.heightCm(), null, null, null, null);
+        assertThat(service.quote(shopId, shopOrderId, sameParcel).feeMinor()).isEqualTo(plan.feeMinor());
+        var changedQuote = service.quote(shopId, shopOrderId, request("MOCK"));
+        assertThat(changedQuote.feeMinor()).isGreaterThan(plan.feeMinor());
+        when(shipments.byShopOrderForUpdate(shopOrderId)).thenReturn(Optional.empty());
+        when(shipments.confirmBooking(any(), any())).thenReturn(true);
+        var booked = service.request(shopId, shopOrderId, request("MOCK"));
+        assertThat(booked.totalMinor()).isEqualTo(order.totalMinor());
+        assertThat(booked.shippingPlan()).isEqualTo(plan);
+        verify(shipments).saveParcel(any(), eq(request("MOCK")));
+    }
+
+    @Test
+    void uncertainRequestCannotChangePackageWhileReusingTheCarrierCode() {
+        var prior = record("REQUESTED", "UNCERTAIN", 1);
+        var saved = new ShipmentRecord(prior.id(), prior.shopOrderId(), prior.shopId(), prior.orderId(),
+                prior.status(), prior.mode(), prior.requestState(), prior.trackingNumber(), prior.clientOrderCode(),
+                prior.carrierCode(), prior.bookingAttempt(), prior.lastProviderStatus(), prior.lastProviderError(),
+                prior.providerFeeMinor(), new ParcelRequest("GHN", "GHN_STAGING", 1000, 30, 20, 8, null, null, null, null));
+        when(shipments.byShopOrderForUpdate(shopOrderId)).thenReturn(Optional.of(saved));
+        assertThatThrownBy(() -> service.request(shopId, shopOrderId, request("GHN_STAGING")))
+                .isInstanceOfSatisfying(ApiException.class,
+                        ex -> assertThat(ex.getCode()).isEqualTo("SHIPMENT_PARCEL_LOCKED"));
+        verify(ghn, never()).book(any(), any());
+    }
+
     private ParcelRequest request(String mode) {
         return new ParcelRequest("GHN", mode, 800, 30, 20, 5, null, null, null, null);
     }

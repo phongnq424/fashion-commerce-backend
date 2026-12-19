@@ -63,7 +63,8 @@ class ShippingEventServiceTests {
         verify(orders).updateShipment(any(), eq("DELIVERED"), any(), any(), any());
         verify(orders).transition(any(), eq("DELIVERED"), isNull(), anyString());
         verify(orders, never()).transition(any(), eq("COMPLETED"), any(), any());
-        verify(cod).collectedByCarrier(eq(shopOrderId), eq("GHN_STAGING:GHN1"), any());
+        // GHN Staging là môi trường giả lập: không có tiền thật -> hệ thống ghi luôn đã chuyển tiền (đối soát)
+        verify(cod).collectedByCarrier(eq(shopOrderId), eq("GHN_STAGING:GHN1"), any(), eq(true));
         verify(shipments).markInbox("GHN_WEBHOOK", "k1", "APPLIED");
     }
 
@@ -86,7 +87,7 @@ class ShippingEventServiceTests {
         service.apply(event("returned"));
 
         verify(cod).failedByCarrier(eq(shopOrderId), anyString(), any());
-        verify(cod, never()).collectedByCarrier(any(), any(), any());
+        verify(cod, never()).collectedByCarrier(any(), any(), any(), anyBoolean());
     }
 
     @Test

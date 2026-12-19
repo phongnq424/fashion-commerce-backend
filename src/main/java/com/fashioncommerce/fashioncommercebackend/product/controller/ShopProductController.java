@@ -128,6 +128,20 @@ public class ShopProductController {
         return service.updateVariantPrices(CurrentIdentity.userId(identity).orElseThrow(), shopId, productId, request);
     }
 
+    @PutMapping("/{productId}/variants/bulk")
+    public ProductResponse updateVariants(Authentication identity, @PathVariable UUID shopId,
+                                          @PathVariable UUID productId,
+                                          @Valid @RequestBody UpdateVariantsRequest request) {
+        return service.updateVariants(CurrentIdentity.userId(identity).orElseThrow(), shopId, productId, request);
+    }
+
+    @PutMapping("/{productId}/inventory")
+    public ProductResponse inventories(Authentication identity, @PathVariable UUID shopId,
+                                       @PathVariable UUID productId,
+                                       @Valid @RequestBody BulkInventoryRequest request) {
+        return service.setInventories(CurrentIdentity.userId(identity).orElseThrow(), shopId, productId, request);
+    }
+
     @PostMapping("/{productId}/images")
     @ResponseStatus(HttpStatus.CREATED)
     public ProductResponse addImage(Authentication identity, @PathVariable UUID shopId,

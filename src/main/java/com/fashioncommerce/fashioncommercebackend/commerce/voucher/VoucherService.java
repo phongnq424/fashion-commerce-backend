@@ -117,7 +117,7 @@ public class VoucherService {
         List<CheckoutShopSnapshot> baseShops = quotedShops.stream().map(shop -> new CheckoutShopSnapshot(
                 shop.shopId(), shop.shopName(), shop.shopSlug(), shop.itemsSubtotalMinor(),
                 shop.shippingFeeMinor(), 0, Math.addExact(shop.itemsSubtotalMinor(), shop.shippingFeeMinor()),
-                shop.items())).toList();
+                shop.items(), shop.shippingPlan())).toList();
         VoucherQuote current = quote(buyerId, baseShops,
                 quotedVouchers.stream().map(AppliedVoucherSnapshot::code).toList(), true);
         if (!current.applied().equals(quotedVouchers) || !current.shops().equals(quotedShops)) {
@@ -168,7 +168,7 @@ public class VoucherService {
             long value = discountByShop.getOrDefault(shop.shopId(), 0L);
             long total = Math.subtractExact(Math.addExact(shop.itemsSubtotalMinor(), shop.shippingFeeMinor()), value);
             return new CheckoutShopSnapshot(shop.shopId(), shop.shopName(), shop.shopSlug(),
-                    shop.itemsSubtotalMinor(), shop.shippingFeeMinor(), value, total, shop.items());
+                    shop.itemsSubtotalMinor(), shop.shippingFeeMinor(), value, total, shop.items(), shop.shippingPlan());
         }).toList();
         long totalDiscount = applied.stream().mapToLong(AppliedVoucherSnapshot::discountMinor).sum();
         return new VoucherQuote(discounted, List.copyOf(applied), totalDiscount);

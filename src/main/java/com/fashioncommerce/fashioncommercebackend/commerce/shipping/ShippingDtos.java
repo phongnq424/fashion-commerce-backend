@@ -36,7 +36,7 @@ public final class ShippingDtos {
     public record ShipmentStateResponse(
             UUID shipmentId, UUID shopOrderId, String status, String providerMode, String requestState,
             String trackingNumber, String lastProviderStatus, String lastProviderError,
-            int bookingAttempt, Long providerFeeMinor, boolean sandbox) { }
+            int bookingAttempt, Long providerFeeMinor, boolean sandbox, ParcelRequest parcel) { }
 
     public record AdminShipmentSummary(
             UUID id, UUID shopOrderId, String shopOrderNumber, UUID shopId, String shopName,

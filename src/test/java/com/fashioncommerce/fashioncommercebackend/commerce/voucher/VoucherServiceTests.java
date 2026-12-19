@@ -2,6 +2,7 @@ package com.fashioncommerce.fashioncommercebackend.commerce.voucher;
 
 import com.fashioncommerce.fashioncommercebackend.commerce.dto.CommerceDtos.CheckoutItemSnapshot;
 import com.fashioncommerce.fashioncommercebackend.commerce.dto.CommerceDtos.CheckoutShopSnapshot;
+import com.fashioncommerce.fashioncommercebackend.commerce.dto.CommerceDtos.ShippingPlan;
 import com.fashioncommerce.fashioncommercebackend.commerce.voucher.VoucherDtos.AppliesTo;
 import com.fashioncommerce.fashioncommercebackend.commerce.voucher.VoucherDtos.CreateVoucherRequest;
 import com.fashioncommerce.fashioncommercebackend.commerce.voucher.VoucherDtos.DiscountType;
@@ -92,6 +93,22 @@ class VoucherServiceTests {
                 .isInstanceOfSatisfying(ApiException.class,
                         ex -> assertThat(ex.getCode()).isEqualTo("VOUCHER_DISCOUNT_INVALID"));
         verify(repository, never()).create(any(), any(), any());
+    }
+
+    @Test
+    void shippingVoucherAndPlacementValidationPreserveTheAgreedParcel() {
+        var base = shop(159_000, 19_000);
+        var plan = new ShippingPlan("MOCK", "GHN", 700, 30, 20, 6, 19_000);
+        var quoted = new CheckoutShopSnapshot(base.shopId(), base.shopName(), base.shopSlug(),
+                base.itemsSubtotalMinor(), base.shippingFeeMinor(), 0, base.totalMinor(), base.items(), plan);
+        var voucher = voucher("SHIP5", AppliesTo.SHIPPING, DiscountType.FIXED, null, 5_000L, null, 0);
+        when(repository.byCodes(buyerId, List.of("SHIP5"), false)).thenReturn(List.of(voucher));
+        when(repository.byCodes(buyerId, List.of("SHIP5"), true)).thenReturn(List.of(voucher));
+        var quote = service.quote(buyerId, List.of(quoted), List.of("SHIP5"));
+        assertThat(quote.shops().getFirst().shippingPlan()).isEqualTo(plan);
+        assertThat(quote.shops().getFirst().totalMinor()).isEqualTo(173_000);
+        assertThat(service.validateForPlacement(buyerId, quote.shops(), quote.applied()).shops())
+                .isEqualTo(quote.shops());
     }
 
     private CheckoutShopSnapshot shop(long subtotal, long shipping) {

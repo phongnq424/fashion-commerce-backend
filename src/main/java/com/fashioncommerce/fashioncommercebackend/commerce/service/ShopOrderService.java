@@ -85,6 +85,10 @@ public class ShopOrderService {
         if ("CANCELLED".equals(order.status())) return requiredDetail(shopId, shopOrderId);
         requireStatus(order, Set.of("PENDING_CONFIRMATION", "PROCESSING", "READY_TO_SHIP"),
                 "SHOP_ORDER_NOT_CANCELLABLE");
+        if (shopOrders.hasActiveShipment(shopOrderId)) {
+            throw new ApiException(HttpStatus.CONFLICT, "SHOP_ORDER_NOT_CANCELLABLE",
+                    "The order has a confirmed carrier booking and can no longer be cancelled");
+        }
         List<OrderRepository.ReservationRow> reservations = orders.reservationsForShopOrderUpdate(shopOrderId);
         orders.releaseInventoryForCancellation(reservations, actor);
         String reason = request.reason().strip();

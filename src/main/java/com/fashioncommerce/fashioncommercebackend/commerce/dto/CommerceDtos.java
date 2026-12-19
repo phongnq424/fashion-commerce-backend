@@ -66,10 +66,19 @@ public final class CommerceDtos {
             String sellerSku, Map<String, String> options, String imageKey, String imageUrl,
             long unitPriceMinor, int quantity, long lineSubtotalMinor) { }
 
+    public record ShippingPlan(String mode, String carrierCode, int weightGram,
+                               int lengthCm, int widthCm, int heightCm, long feeMinor) { }
+
     public record CheckoutShopSnapshot(
             UUID shopId, String shopName, String shopSlug, long itemsSubtotalMinor,
             long shippingFeeMinor, long discountMinor, long totalMinor,
-            List<CheckoutItemSnapshot> items) { }
+            List<CheckoutItemSnapshot> items, ShippingPlan shippingPlan) {
+        public CheckoutShopSnapshot(UUID shopId, String shopName, String shopSlug, long itemsSubtotalMinor,
+                                    long shippingFeeMinor, long discountMinor, long totalMinor,
+                                    List<CheckoutItemSnapshot> items) {
+            this(shopId, shopName, shopSlug, itemsSubtotalMinor, shippingFeeMinor, discountMinor, totalMinor, items, null);
+        }
+    }
 
     public record AppliedVoucherSnapshot(
             UUID voucherId, UUID shopId, String code, String name,
@@ -115,11 +124,14 @@ public final class CommerceDtos {
      * returnDeadlineAt: hạn trả hàng đã chốt lúc giao (null nếu chưa giao hoặc người mua đã xác nhận nhận hàng).
      * returnable: người mua còn tạo được yêu cầu trả hàng ngay lúc này (còn hạn và còn sản phẩm chưa trả).
      */
+    public record ActiveReturnResponse(UUID id, String status) { }
+
     public record ShopOrderResponse(
             UUID id, UUID shopId, String shopOrderNumber, String status,
             long itemsSubtotalMinor, long shippingFeeMinor, long discountTotalMinor,
             long totalMinor, List<OrderItemResponse> items, ShipmentResponse shipment,
-            Instant returnDeadlineAt, boolean returnable) { }
+            Instant returnDeadlineAt, boolean returnable,
+            boolean receiptConfirmable, ActiveReturnResponse activeReturn) { }
 
     public record OrderResponse(
             UUID id, String orderNumber, String status, String currency,
@@ -127,12 +139,13 @@ public final class CommerceDtos {
             long itemsSubtotalMinor, long shippingFeeMinor, long discountTotalMinor,
             long grandTotalMinor, String buyerNote, Instant placedAt, Instant paidAt,
             Instant completedAt, Instant cancelledAt, List<ShopOrderResponse> shops,
-            List<AppliedVoucherSnapshot> appliedVouchers, PaymentResponse payment) { }
+            List<AppliedVoucherSnapshot> appliedVouchers, PaymentResponse payment,
+            boolean cancellable) { }
 
     public record OrderSummaryResponse(
             UUID id, String orderNumber, String status, PaymentMethod paymentMethod,
             long grandTotalMinor, String currency, int shopCount, int itemCount,
-            String paymentStatus, Instant placedAt) { }
+            String paymentStatus, Instant placedAt, boolean cancellable) { }
 
     public record ShopOrderSummaryResponse(
             UUID id, UUID orderId, String orderNumber, String shopOrderNumber,
@@ -157,7 +170,18 @@ public final class CommerceDtos {
             long itemsSubtotalMinor, long shippingFeeMinor, long discountTotalMinor,
             long totalMinor, String buyerNote, String sellerNote,
             Instant placedAt, Instant confirmedAt, Instant cancelledAt,
-            Instant completedAt, List<OrderItemResponse> items, ShipmentResponse shipment) { }
+            Instant completedAt, List<OrderItemResponse> items, ShipmentResponse shipment, ShippingPlan shippingPlan) {
+        public ShopOrderDetailResponse(UUID id, UUID orderId, String orderNumber, UUID shopId,
+                String shopOrderNumber, String status, UUID buyerId, PaymentMethod paymentMethod,
+                String currency, RecipientSnapshot recipient, long itemsSubtotalMinor, long shippingFeeMinor,
+                long discountTotalMinor, long totalMinor, String buyerNote, String sellerNote,
+                Instant placedAt, Instant confirmedAt, Instant cancelledAt, Instant completedAt,
+                List<OrderItemResponse> items, ShipmentResponse shipment) {
+            this(id, orderId, orderNumber, shopId, shopOrderNumber, status, buyerId, paymentMethod, currency,
+                    recipient, itemsSubtotalMinor, shippingFeeMinor, discountTotalMinor, totalMinor, buyerNote,
+                    sellerNote, placedAt, confirmedAt, cancelledAt, completedAt, items, shipment, null);
+        }
+    }
 
     public record ConfirmShopOrderRequest(@Size(max = 500) String sellerNote) { }
 

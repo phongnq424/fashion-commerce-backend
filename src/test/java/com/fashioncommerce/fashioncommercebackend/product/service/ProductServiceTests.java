@@ -235,6 +235,50 @@ class ProductServiceTests {
     }
 
     @Test
+    void firstColorInitializesTheMissingGroupUnderTheProductVersionLock() {
+        ProductRow product = row(UUID.randomUUID(), "ACTIVE");
+        when(products.rowForUpdate(product.id())).thenReturn(Optional.of(product));
+        when(products.bumpVersion(product.id(), product.version())).thenReturn(true);
+
+        service.addOptionValue(UUID.randomUUID(), product.shopId(), product.id(), "COLOR",
+                new AddOptionValueRequest(product.version(), "DEN", "Đen", "#1b1b1b", null));
+
+        var ordered = inOrder(products);
+        ordered.verify(products).rowForUpdate(product.id());
+        ordered.verify(products).insertOptionWithDefault(product.id(), "COLOR", "DEN", "Đen", "#1b1b1b");
+        ordered.verify(products).bumpVersion(product.id(), product.version());
+        verify(products, never()).insertOptionValue(any(), any(), any(), any(), any(), anyInt());
+    }
+
+    @Test
+    void firstSizeCanBeAddedToALegacyProductWithoutOptions() {
+        ProductRow product = row(UUID.randomUUID(), "DRAFT");
+        when(products.rowForUpdate(product.id())).thenReturn(Optional.of(product));
+        when(products.bumpVersion(product.id(), product.version())).thenReturn(true);
+
+        service.addOptionValue(UUID.randomUUID(), product.shopId(), product.id(), "SIZE",
+                new AddOptionValueRequest(product.version(), null, "XL", null, null));
+
+        verify(products).insertOptionWithDefault(product.id(), "SIZE", "XL", "XL", null);
+    }
+
+    @Test
+    void missingGroupCannotBeAddedWithAnOutdatedVersionOrAnUnknownType() {
+        ProductRow product = row(UUID.randomUUID(), "ACTIVE");
+        when(products.rowForUpdate(product.id())).thenReturn(Optional.of(product));
+
+        assertThatThrownBy(() -> service.addOptionValue(UUID.randomUUID(), product.shopId(), product.id(), "COLOR",
+                new AddOptionValueRequest(product.version() + 1, null, "Đen", null, null)))
+                .isInstanceOfSatisfying(ApiException.class,
+                        error -> assertThat(error.getCode()).isEqualTo("PRODUCT_VERSION_CONFLICT"));
+        assertThatThrownBy(() -> service.addOptionValue(UUID.randomUUID(), product.shopId(), product.id(), "MATERIAL",
+                new AddOptionValueRequest(product.version(), null, "Cotton", null, null)))
+                .isInstanceOfSatisfying(ApiException.class,
+                        error -> assertThat(error.getCode()).isEqualTo("PRODUCT_OPTION_TYPE_INVALID"));
+        verify(products, never()).insertOptionWithDefault(any(), any(), any(), any(), any());
+    }
+
+    @Test
     void optionValueUsedBySkuCannotBeDeleted() {
         ProductRow product = row(UUID.randomUUID(), "ACTIVE");
         UUID optionId = UUID.randomUUID();
@@ -412,6 +456,75 @@ class ProductServiceTests {
                         new VariantPriceItem(first, 150000, null), new VariantPriceItem(second, 200000, 250000L))));
         verify(products, times(2)).updateVariantPrice(any(), any());
         verify(products, times(1)).bumpVersion(product.id(), product.version());
+    }
+
+    @Test
+    void bulkVariantEditValidatesEveryRowBeforeWritingAndBumpsVersionOnce() {
+        ProductRow product = row(UUID.randomUUID(), "ACTIVE");
+        UUID first = UUID.randomUUID(), second = UUID.randomUUID();
+        when(products.rowForUpdate(product.id())).thenReturn(Optional.of(product));
+        for (UUID id : List.of(first, second)) when(products.variantForUpdate(product.id(), id))
+                .thenReturn(Optional.of(new VariantRow(id, product.id(), product.shopId(), id.toString(), "ACTIVE", 100000, null, 0)));
+        var bad = new UpdateVariantsRequest(product.version(), List.of(
+                new VariantBulkItem(first, null, "AO-S-DEN", 300, null, null, null, null),
+                new VariantBulkItem(second, new VariantPrice(200000, 150000L), null, null, null, null, null, null)));
+        assertThatThrownBy(() -> service.updateVariants(UUID.randomUUID(), product.shopId(), product.id(), bad))
+                .isInstanceOfSatisfying(ApiException.class, ex -> assertThat(ex.getCode()).isEqualTo("PRODUCT_COMPARE_PRICE_INVALID"));
+        verify(products, never()).updateVariant(any(), any());
+
+        when(products.bumpVersion(product.id(), product.version())).thenReturn(true);
+        when(products.activeVariantCount(product.id())).thenReturn(2);
+        service.updateVariants(UUID.randomUUID(), product.shopId(), product.id(), new UpdateVariantsRequest(product.version(), List.of(
+                new VariantBulkItem(first, null, "AO-S-DEN", 300, null, null, null, null),
+                new VariantBulkItem(second, new VariantPrice(200000, null), null, null, null, null, null, VariantStatus.INACTIVE))));
+        verify(products).updateVariant(eq(first), any());
+        verify(products).updateVariantPrice(eq(second), any());
+        verify(products).updateVariantStatus(second, VariantStatus.INACTIVE);
+        verify(products, times(1)).bumpVersion(product.id(), product.version());
+    }
+
+    @Test
+    void bulkVariantEditCannotDisableEveryActiveSku() {
+        ProductRow product = row(UUID.randomUUID(), "ACTIVE");
+        UUID only = UUID.randomUUID();
+        when(products.rowForUpdate(product.id())).thenReturn(Optional.of(product));
+        when(products.variantForUpdate(product.id(), only))
+                .thenReturn(Optional.of(new VariantRow(only, product.id(), product.shopId(), "AO", "ACTIVE", 100000, null, 0)));
+        when(products.activeVariantCount(product.id())).thenReturn(1);
+        assertThatThrownBy(() -> service.updateVariants(UUID.randomUUID(), product.shopId(), product.id(), new UpdateVariantsRequest(
+                product.version(), List.of(new VariantBulkItem(only, null, null, null, null, null, null, VariantStatus.INACTIVE)))))
+                .isInstanceOfSatisfying(ApiException.class, ex -> assertThat(ex.getCode()).isEqualTo("PRODUCT_LAST_ACTIVE_VARIANT"));
+        verify(products, never()).updateVariantStatus(any(), any());
+    }
+
+    @Test
+    void bulkInventoryRejectsWholeBatchWhenStockChangedOrBelowReserved() {
+        UUID shopId = UUID.randomUUID(), productId = UUID.randomUUID();
+        UUID first = UUID.randomUUID(), second = UUID.randomUUID();
+        when(products.inventoryForUpdate(first, shopId)).thenReturn(Optional.of(new InventoryRow(first, productId, 6, 0, 5)));
+        when(products.inventoryForUpdate(second, shopId)).thenReturn(Optional.of(new InventoryRow(second, productId, 5, 2, 5)));
+
+        assertThatThrownBy(() -> service.setInventories(UUID.randomUUID(), shopId, productId, new BulkInventoryRequest(List.of(
+                new InventoryBulkItem(first, 10, 6, null), new InventoryBulkItem(second, 20, 4, null)), null)))
+                .isInstanceOfSatisfying(ApiException.class, ex -> assertThat(ex.getCode()).isEqualTo("INVENTORY_CHANGED"));
+        assertThatThrownBy(() -> service.setInventories(UUID.randomUUID(), shopId, productId, new BulkInventoryRequest(List.of(
+                new InventoryBulkItem(first, 10, 6, null), new InventoryBulkItem(second, 1, 5, null)), null)))
+                .isInstanceOfSatisfying(ApiException.class, ex -> assertThat(ex.getCode()).isEqualTo("INVENTORY_BELOW_RESERVED"));
+        verify(products, never()).setInventory(any(), any(), any(), any());
+
+        service.setInventories(UUID.randomUUID(), shopId, productId, new BulkInventoryRequest(List.of(
+                new InventoryBulkItem(first, 10, 6, null), new InventoryBulkItem(second, 5, 5, 3)), null));
+        verify(products).setInventory(any(), eq(shopId), eq(new InventoryRow(first, productId, 6, 0, 5)), eq(new InventoryRequest(10, 5, null)));
+        verify(products).setInventory(any(), eq(shopId), eq(new InventoryRow(second, productId, 5, 2, 5)), eq(new InventoryRequest(5, 3, null)));
+    }
+
+    @Test
+    void bulkInventoryRejectsSkuOfAnotherProduct() {
+        UUID shopId = UUID.randomUUID(), variant = UUID.randomUUID();
+        when(products.inventoryForUpdate(variant, shopId)).thenReturn(Optional.of(new InventoryRow(variant, UUID.randomUUID(), 6, 0, 5)));
+        assertThatThrownBy(() -> service.setInventories(UUID.randomUUID(), shopId, UUID.randomUUID(),
+                new BulkInventoryRequest(List.of(new InventoryBulkItem(variant, 1, null, null)), null)))
+                .isInstanceOfSatisfying(ApiException.class, ex -> assertThat(ex.getCode()).isEqualTo("PRODUCT_VARIANT_NOT_FOUND"));
     }
 
     private CreateProductRequest request(UUID categoryId, List<VariantRequest> variants) {

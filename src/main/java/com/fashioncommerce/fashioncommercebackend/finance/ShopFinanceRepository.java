@@ -79,6 +79,10 @@ public class ShopFinanceRepository {
                 "Gross COD sale credited after reconciliation", actor, occurredAt);
         account = post(account, "PLATFORM_FEE", -settlement.platformFeeMinor(), "SETTLEMENT", settlement.id(),
                 "Platform fee charged at " + settlement.feeRateBp() + " bp", actor, occurredAt);
+        if (settlement.carrierFeeMinor() > 0) {
+            account = post(account, "SHIPPING_FEE", -settlement.carrierFeeMinor(), "SETTLEMENT", settlement.id(),
+                    "Carrier cost deducted; buyer shipping payment stays fixed", actor, occurredAt);
+        }
         String status = refundStatus(settlement.feeBaseMinor(), settlement.refundedMinor());
         if (jdbc.update("""
                 update shop_finance_settlements set cod_collection_id=?,status=?,settled_at=?
@@ -134,7 +138,7 @@ public class ShopFinanceRepository {
     public List<SettlementResponse> settlements(UUID shopId, int limit, int offset) {
         return jdbc.query("""
                 select id,shop_order_id,cod_collection_id,currency,gross_sales_minor,fee_base_minor,
-                       platform_fee_rate_bp,platform_fee_minor,refunded_minor,fee_reversed_minor,
+                       platform_fee_rate_bp,platform_fee_minor,refunded_minor,fee_reversed_minor,carrier_fee_minor,
                        status,settled_at from shop_finance_settlements
                 where shop_id=? order by created_at desc,id desc limit ? offset ?
                 """, this::mapSettlement, shopId, limit, offset);
@@ -256,13 +260,14 @@ public class ShopFinanceRepository {
         return jdbc.query("""
                 select coalesce(sum(amount_minor) filter(where entry_type='SALE_CREDIT'),0) gross,
                   -coalesce(sum(amount_minor) filter(where entry_type='PLATFORM_FEE'),0) fee,
+                  -coalesce(sum(amount_minor) filter(where entry_type='SHIPPING_FEE'),0) shipping,
                   -coalesce(sum(amount_minor) filter(where entry_type='REFUND_DEBIT'),0) refunded,
                   coalesce(sum(amount_minor) filter(where entry_type='FEE_REVERSAL'),0) fee_reversed,
                   coalesce(sum(amount_minor) filter(where entry_type in
-                    ('SALE_CREDIT','PLATFORM_FEE','REFUND_DEBIT','FEE_REVERSAL')),0) net
+                    ('SALE_CREDIT','PLATFORM_FEE','SHIPPING_FEE','REFUND_DEBIT','FEE_REVERSAL')),0) net
                 from shop_finance_entries where shop_id=? and occurred_at>=? and occurred_at<?
                 """, (rs, row) -> new FinancialMetrics(rs.getLong("gross"), rs.getLong("fee"),
-                rs.getLong("refunded"), rs.getLong("fee_reversed"), rs.getLong("net")),
+                rs.getLong("refunded"), rs.getLong("fee_reversed"), rs.getLong("net"), rs.getLong("shipping")),
                 shopId, timestamp(from), timestamp(to)).getFirst();
     }
 
@@ -272,15 +277,16 @@ public class ShopFinanceRepository {
                   count(*) filter(where entry_type='SALE_CREDIT') settled_orders,
                   coalesce(sum(amount_minor) filter(where entry_type='SALE_CREDIT'),0) gross,
                   -coalesce(sum(amount_minor) filter(where entry_type='PLATFORM_FEE'),0) fee,
+                  -coalesce(sum(amount_minor) filter(where entry_type='SHIPPING_FEE'),0) shipping,
                   -coalesce(sum(amount_minor) filter(where entry_type='REFUND_DEBIT'),0) refunded,
                   coalesce(sum(amount_minor) filter(where entry_type in
-                    ('SALE_CREDIT','PLATFORM_FEE','REFUND_DEBIT','FEE_REVERSAL')),0) net
+                    ('SALE_CREDIT','PLATFORM_FEE','SHIPPING_FEE','REFUND_DEBIT','FEE_REVERSAL')),0) net
                 from shop_finance_entries where shop_id=? and occurred_at>=? and occurred_at<?
-                  and entry_type in('SALE_CREDIT','PLATFORM_FEE','REFUND_DEBIT','FEE_REVERSAL')
+                  and entry_type in('SALE_CREDIT','PLATFORM_FEE','SHIPPING_FEE','REFUND_DEBIT','FEE_REVERSAL')
                 group by sales_day order by sales_day
                 """, (rs, row) -> new DailySalesResponse(rs.getObject("sales_day", LocalDate.class),
                 rs.getLong("settled_orders"), rs.getLong("gross"), rs.getLong("fee"),
-                rs.getLong("refunded"), rs.getLong("net")), shopId, timestamp(from), timestamp(to));
+                rs.getLong("refunded"), rs.getLong("net"), rs.getLong("shipping")), shopId, timestamp(from), timestamp(to));
     }
 
     public List<TopProductResponse> topProducts(UUID shopId, Instant from, Instant to, int limit) {
@@ -337,10 +343,13 @@ public class ShopFinanceRepository {
         jdbc.update("""
                 insert into shop_finance_settlements
                   (shop_id,shop_order_id,cod_collection_id,currency,gross_sales_minor,fee_base_minor,
-                   platform_fee_rate_bp,platform_fee_minor)
+                   platform_fee_rate_bp,platform_fee_minor,carrier_fee_minor)
                 select so.shop_id,so.id,?,o.currency,so.total_minor,coalesce(sum(oi.line_total_minor),0),
                        fs.platform_fee_rate_bp,
-                       coalesce(sum(oi.line_total_minor),0)*fs.platform_fee_rate_bp/10000
+                       coalesce(sum(oi.line_total_minor),0)*fs.platform_fee_rate_bp/10000,
+                       case when so.shipping_plan is not null then coalesce(
+                           (select sh.provider_fee_minor from shipments sh
+                            where sh.shop_order_id=so.id and sh.request_state='CONFIRMED'),0) else 0 end
                 from shop_orders so join orders o on o.id=so.order_id
                 join shop_finance_settings fs on fs.shop_id=so.shop_id
                 left join order_items oi on oi.shop_order_id=so.id
@@ -353,13 +362,14 @@ public class ShopFinanceRepository {
     private SettlementState lockSettlement(UUID shopOrderId) {
         return jdbc.query("""
                 select id,shop_id,shop_order_id,gross_sales_minor,fee_base_minor,platform_fee_rate_bp,
-                       platform_fee_minor,refunded_minor,fee_reversed_minor,status
+                       platform_fee_minor,refunded_minor,fee_reversed_minor,status,carrier_fee_minor
                 from shop_finance_settlements where shop_order_id=? for update
                 """, (rs, row) -> new SettlementState(rs.getObject("id", UUID.class),
                 rs.getObject("shop_id", UUID.class), rs.getObject("shop_order_id", UUID.class),
                 rs.getLong("gross_sales_minor"), rs.getLong("fee_base_minor"),
                 rs.getInt("platform_fee_rate_bp"), rs.getLong("platform_fee_minor"),
-                rs.getLong("refunded_minor"), rs.getLong("fee_reversed_minor"), rs.getString("status")),
+                rs.getLong("refunded_minor"), rs.getLong("fee_reversed_minor"), rs.getString("status"),
+                rs.getLong("carrier_fee_minor")),
                 shopOrderId).stream().findFirst().orElseThrow();
     }
 
@@ -464,7 +474,8 @@ public class ShopFinanceRepository {
         return new SettlementResponse(rs.getObject("id", UUID.class), rs.getObject("shop_order_id", UUID.class),
                 rs.getObject("cod_collection_id", UUID.class), rs.getString("currency"), gross,
                 rs.getLong("fee_base_minor"), rs.getInt("platform_fee_rate_bp"), fee, refunded, reversed,
-                gross - fee - refunded + reversed, rs.getString("status"), nullableInstant(rs, "settled_at"));
+                gross - fee - refunded + reversed - rs.getLong("carrier_fee_minor"), rs.getString("status"),
+                nullableInstant(rs, "settled_at"), rs.getLong("carrier_fee_minor"));
     }
     private PayoutResponse mapPayout(ResultSet rs, int row) throws SQLException {
         return new PayoutResponse(rs.getObject("id", UUID.class), rs.getString("payout_number"),
@@ -506,7 +517,14 @@ public class ShopFinanceRepository {
     public record AccountState(UUID shopId, long available, long pending, long paidOut, long version) { }
     public record SettlementState(UUID id, UUID shopId, UUID shopOrderId, long grossSalesMinor,
                                   long feeBaseMinor, int feeRateBp, long platformFeeMinor,
-                                  long refundedMinor, long feeReversedMinor, String status) { }
+                                  long refundedMinor, long feeReversedMinor, String status, long carrierFeeMinor) {
+        public SettlementState(UUID id, UUID shopId, UUID shopOrderId, long grossSalesMinor,
+                long feeBaseMinor, int feeRateBp, long platformFeeMinor, long refundedMinor,
+                long feeReversedMinor, String status) {
+            this(id, shopId, shopOrderId, grossSalesMinor, feeBaseMinor, feeRateBp,
+                    platformFeeMinor, refundedMinor, feeReversedMinor, status, 0);
+        }
+    }
     public record PayoutState(UUID id, UUID shopId, long amount, String status, long version) { }
     public static final class FinanceRuleException extends RuntimeException {
         private final String code;
